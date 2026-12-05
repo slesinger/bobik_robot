@@ -47,3 +47,7 @@ bobik_web ──wss / rosbridge──► ROS 2 (bobik_robot + Nav2 + bridge) ─
 - Each repo is committed separately. A change that crosses a boundary (for example a protocol change) needs one commit per repo, and the commit messages should name the matching change in the other repo.
 - Protocol changes start in `bobik_arduino/lib/protocol/protocol_types.h`, then `bobik_driver`, then the bridge.
 - Documentation lives only in `bobik_robot/docs-ai/` and `bobik_robot/docs/`. The sibling READMEs hold build and installation notes only.
+
+## Reference material: `../pr2` (not a repository)
+
+`/home/honza/projects/bobik/pr2` holds detailed design material for the Willow Garage / Open Robotics PR2 robot, released because the robot is old. Honza used PR2 as the model when building Bobik (link and joint naming follows it). It is large; do not go through it unprompted. Use it as inspiration when a design problem comes up.

@@ -10,27 +10,30 @@ Sections 1–5 are the long-term target. The work in progress is getting the **l
 
 ### 0.1 Where things stand
 
-- The robot drives. First floor drive with closed-loop wheel speed: commanded 30 cm at 0.10 m/s, measured 31 cm, straight, calm but not completely uniform speed. Honza is satisfied.
-- Driven so far **only with `bobik_driver` stopped** (`tick_test.py` talks to the Arduino directly), and on the floor **only straight forward**.
+- The robot drives through the full path workstation -> UDP -> `bobik_driver` -> Arduino: forward, sideways and rotation in place, in the air and on the floor (2026-12-05). Stream-cut stop and stall fault verified through the driver.
+- Floor results: rotation 0.3 rad/s about 50 deg (ticks 48 deg); sideways 0.1 m/s 6 s: 49.5 cm and 46 cm in two runs (ticks 46 / 45 cm), straight, no rotation.
+- Caster steering hold (no humming after a stop) in firmware, verified on the floor.
+- Speed still waves on the floor (all wheels together, period about 1.8 s, 1.5..5 ticks/frame around 3). `DRIVE_KB` was tested and is not the cause; step 4 deferred.
 
 | Repository | State |
 |---|---|
-| `bobik_arduino` | `main`, commit `e72505c` (regulator), not pushed. **Flashed firmware is byte-identical to a build of it** |
-| `bobik_robot` | `main`, bring-up scripts and notes, not pushed. `docs/CAD/head_pan_link/*` modified by Honza, unrelated, leave alone |
+| `bobik_arduino` | `main` `f6d08f6`: regulator + steering hold, pushed. **Flashed firmware differs: it still has `DRIVE_KB` 0.05 from the A/B test**; flash `main` (= `firmware-steerhold-2026-12-05.hex`) at the next bench session |
+| `bobik_robot` | `main`, bring-up scripts and notes, pushed |
 | `bobik_driver` | `main` = `origin/main` `844438e`, the same commit as the source on the Jetson (`/home/ubuntu/bobik_driver`), Arduino at 19200 baud. Old local changes (chrony notes in README) discarded, copy in `~/backups/bobik/bobik_driver-discarded-2026-12-05/` |
 | `bobik_bridge` | `master` `222a44e`, untouched |
 
 - **Jetson:** `ssh ubuntu@192.168.1.21` (key, passwordless sudo), WiFi only. Upstart job `bobik` (`sudo stop|start bobik`). `/etc/sysctl.d/60-bobik-console.conf` sets `kernel.printk = 3 4 1 7` (added 2026-12-05, persists). Test scripts are copied to its home directory.
+- **Jetson WiFi:** locked to AP BSSID `40:B0:76:34:7C:BC` (profiles `119051` and `119051 1`) to stop background scans that stalled the command stream for ~3 s (2026-12-05). AP 5 GHz fixed on channel 36 (no DFS). Backup `/root/nm-backup-2026-12-05/`; for risky network changes use `scripts/jetson/nm_revert_guard.sh`. `power_save off` is set only until reboot.
 - **Arduino mode:** `development` (lidar stopped, stored in EEPROM). Before mapping or navigation run `python set_mode.py ops` on the Jetson.
 - **Workstation:** 192.168.1.2.
 
 ### 0.2 Next steps, in the order agreed with Honza
 
 1. ~~Commit~~ done.
-2. **Drive from the workstation through `bobik_driver`** (the path Nav2 will use), wheels in the air first. `scripts/motor_test.py 0.1 3` sends at 20 Hz. Check speeds and stop from `caster_raw` (UDP :7655, datagram = 1 byte group length, group, payload; 6 × int16 = angle, ticks per caster). Not yet verified with the new firmware.
-3. **Rotation in place and sideways** on the floor. `tick_test.py` drives only forward; extend it or use the ZeroMQ scripts. Keep drives short and bounded (small room).
-4. **Smooth the speed regulator.** On the floor all three wheels rose and fell together (about 1..6 ticks/frame around a target of 3). Suspected, not verified: the distance debt is integrated twice (`DRIVE_KI` and `DRIVE_KB`). Get a longer floor trace first; `scripts/sim/regulator_sim.py` has no robot inertia yet.
-5. **Longer floor drive** to calibrate the wheel coefficients, mainly the rear one (firmware 0.996 from no-load counting, `bobik_bridge` uses 1.15 in odometry).
+2. ~~Drive from the workstation through `bobik_driver`~~ done 2026-12-05 (`scripts/motor_test.py [x] [s] [host] [y] [rot] [nozero]`, record with `scripts/caster_watch.py [s] [csv]`).
+3. ~~Rotation in place and sideways on the floor~~ done 2026-12-05.
+4. **Smooth the speed regulator** - deferred by Honza. `DRIVE_KB` is not the cause (A/B on the floor). `scripts/sim/regulator_sim2.py` reproduces the in-air stick-slip but not the floor wave. Next candidates: `DRIVE_KI`, mechanics. Worth making the gains settable at run time through the driver first (each firmware try needs the bench).
+5. **Current: longer floor drives** to calibrate the wheel coefficients, mainly the rear one (firmware 0.996 from no-load counting, `bobik_bridge` uses 1.15 in odometry).
 
 Later: `bobik_bridge` / teleop / Nav2 path (the bridge sends one command per `Twist`, so the publisher must repeat faster than every 125 ms), section 6.
 
@@ -49,7 +52,7 @@ Later: `bobik_bridge` / teleop / Nav2 path (the bridge sends one command per `Tw
 
 - PlatformIO: the system `pio` is broken. Make a venv (`python3 -m venv ~/.venvs/pio && ~/.venvs/pio/bin/pip install platformio`). In `bobik_arduino` **always `pio run -t clean` before `pio run`** (incremental builds hung).
 - Flash (Mega on workstation USB, motor power off): `A=~/.platformio/packages/tool-avrdude; $A/avrdude -C $A/avrdude.conf -p atmega2560 -c wiring -P <port> -b 115200 -D -U flash:w:.pio/build/megaatmega2560/firmware.hex:i`, then `python3 scripts/arduino_boot_check.py` (expects `Enabling DMP...`).
-- Firmware backups: `~/backups/bobik/arduino/` (`firmware-regulator-2026-12-05.hex` = flashed now, `firmware-98086de-original.hex` = before). Test logs: `~/backups/bobik/tests/`.
+- Firmware backups: `~/backups/bobik/arduino/` (`firmware-steerhold-kb005-2026-12-05.hex` = flashed now: uncommitted steering hold + `DRIVE_KB` 0.05 on top of `e72505c`; `firmware-steerhold-2026-12-05.hex` = steering hold only, KB 0.15; `firmware-regulator-2026-12-05.hex` = previous; `firmware-98086de-original.hex` = original). Test logs: `~/backups/bobik/tests/`.
 - Scripts on the Jetson, with `bobik` stopped: `tick_test.py [speed] [seconds] [period] [nozero] [trace]` (use period 0.05), `floor_test.sh`, `lidar_check.py` (not run in its current form). `set_mode.py ops|dev` stops and starts `bobik` itself.
 
 ### 0.5 Known issues and traps

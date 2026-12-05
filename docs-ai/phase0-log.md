@@ -396,3 +396,138 @@ Honza's observation of that drive: travelled 31 cm (tape measure; commanded 30 c
 ### 2026-12-05 – Repositories tidied, handover written
 
 At Honza's request: bring-up work merged into `main` of `bobik_arduino` and `bobik_robot`; `bobik_driver` reset to `origin/main` (`844438e`, 19200 baud, same commit as on the Jetson, so the earlier "115200 in code" note came from a stale local copy), discarded changes saved in `~/backups/bobik/bobik_driver-discarded-2026-12-05/`. Nothing pushed. Tools kept: `scripts/sim/regulator_sim.py`, `scripts/arduino_boot_check.py`, `scripts/jetson/floor_test.sh`, `scripts/jetson/lidar_check.py`. Handover: [plan.md](plan.md) section 0.
+
+### 2026-12-05 – Drive from the workstation through `bobik_driver`, wheels in air: 0.10 m/s, 3 s (PASS)
+
+First drive with the regulator firmware through the full path workstation -> UDP :7654 -> `bobik_driver` -> Arduino (`scripts/motor_test.py 0.1 3`, 20 Hz). Recorded from `caster_raw` on the workstation with the new read-only `scripts/caster_watch.py`. Log: `~/backups/bobik/tests/driver-air-0.1-1230.csv`.
+
+- `caster_raw` frames: max gap 72 ms, no dropouts.
+- First tick about 0.1 s after the first command; wheels at 0 in the first frame after the explicit zero (stop works).
+- Tick sums FL 178 / FR 165 / R 174 over about 2.85 s of driving = 3.1 / 2.9 / 3.05 ticks/frame against a target of about 3 (floor drive with `tick_test.py`: 184 / 180 / 183).
+- Speed pulses, **all three wheels together, in the air**: start kick to 7-10 ticks/frame, gradual fall to 0 for 0.2-0.3 s, again; period about 0.8 s, damping over the 3 s. The same pattern as on the floor, so the robot's mass is **not** needed to cause it; this points at the regulator itself (distance debt overshoot after the kick). Inference, not verified.
+- Not yet tested through the driver: stream cut without zeros, higher speed, sideways, rotation.
+
+`motor_test.py` extended: `motor_test.py [x] [s] [host] [y] [rot] [nozero]`; `nozero` stops sending without zeros (Ctrl+C still sends zeros).
+
+### 2026-12-05 – Through `bobik_driver`, wheels in air: 0.2 m/s, stream cut, sideways, rotation
+
+`motor_test.py`, 3 s each, 20 Hz; `caster_watch.py` on the workstation; command arrival times taken from `/var/log/upstart/bobik.log` on the Jetson ("ZMQ Received"). Logs: `~/backups/bobik/tests/driver-air-*-1238.csv`. Steering angle units in `caster_raw`: sideways = about -4115 (90 deg, inferred).
+
+| Test | Tick sums FL / FR / R | Result |
+|---|---|---|
+| x 0.2 m/s | 364 / 344 / 369 (target about 6/frame = 348) | PASS. Start kick 9-12 ticks/frame, one dip to 0-3 at 0.7 s, then steady 5-7. Stopped in the frame after the zero |
+| x 0.1 m/s, `nozero` | 103 / 104 / 102 | Stop PASS: last tick 0.13 s after the stream ended. **Start delayed by 1.6 s**: 4 gaps of 268-287 ms in command arrival at the Jetson (WiFi), each longer than the 125 ms timeout, so the firmware stopped. `caster_raw` toward the workstation came in 0.25 s bursts in the same window |
+| y 0.1 m/s | 107 / 102 / 108 | Casters steered 0 -> -4115 in about 1.7 s, wheels started at about 85 % of the swing. Speed pulsing 1..8 |
+| rot 0.3 rad/s | -64 / +74 / -79 | Casters FL +1360, FR -1395, R -4114 (R stays sideways, plausible for rotation). Swing from sideways took about 1.8 s, so only about 1.2 s of driving. **FL stopped after 0.5 s** (0 ticks for the last 0.7 s) while FR and R paused and continued. No WiFi gaps in this run. Cause unknown |
+
+Jetson WiFi: `Power Management: on`, signal -36 dBm, link 70/70. Inferred, not verified: power save causes the 270 ms stalls. This matters for Nav2 too (stream must not stall > 125 ms).
+
+### 2026-12-05 – Command stalls traced to WiFi background scans on the Jetson
+
+Command arrival at `bobik_driver` measured with `scripts/jetson/cmd_gaps.py` (from the upstart log), 30 s zero-velocity streams from the workstation (wired, `enp2s0f0`):
+
+| Run | Gaps > 125 ms | Max gap |
+|---|---|---|
+| Power save on | 1 | 142 ms |
+| Power save off (`sudo iw dev wlan0 set power_save off`, temporary, approved), run 1 | 14 | 303 ms |
+| Power save off, run 2 | 0 | 68 ms |
+
+Ping workstation -> Jetson at 20 Hz, 60 s and 125 s: no loss, but episodes of about 3.3 s where replies come in batches every 0.3 s (RTT up to 243 ms). `iw event -t` on the Jetson during the 125 s ping: `scan started` 13:04:42.7, `scan finished` 13:04:46.4 (13 × 2.4 GHz + 19 × 5 GHz channels); the only ping episode began 13:04:43 and lasted 3.3 s. **Cause: background WiFi scan** (NetworkManager / wpa_supplicant), not power save. The Jetson runs NetworkManager with wpa_supplicant; `nmcli` 0.9.8.8 does not talk to the daemon (version mismatch). Scan interval not measured (only one scan in 125 s). Power save left off until reboot.
+
+### 2026-12-05 – Rotation 0.3 rad/s, 6 s, wheels in air (through driver)
+
+Casters already at the rotation angles from the previous run, so the drive started 0.4 s after the first command. No command gaps. Tick sums FL -282 / FR +274 / R -292 (about 2.5 ticks/frame each, within 6 % of each other). After the start kick FL had 0 ticks for 0.5 s, FR 0.4 s, then all three ran with the usual pulsing; FL did not stop again. The earlier "FL stopped" (3 s run) was this post-kick dip inside a short drive window. Log: `~/backups/bobik/tests/driver-air-rot0.3-6s-*.csv`.
+
+### 2026-12-05 – WiFi locked to the AP BSSID: background scans gone
+
+Approved by Honza (no monitor/keyboard for the Jetson, so done with a safety net):
+- Backup of `/etc/NetworkManager/system-connections/*` in `/root/nm-backup-2026-12-05/` on the Jetson.
+- `scripts/jetson/nm_revert_guard.sh <backup> 300` armed first (restores the files and restarts NetworkManager after 5 min unless `/tmp/nm_ok` exists; reboots if the gateway is still unreachable 90 s later). Log `/var/log/nm_revert_guard.log`; it was cancelled after the check.
+- Added `bssid=40:B0:76:34:7C:BC` after `ssid=119051` in both `119051` and the duplicate `119051 1` (so NetworkManager cannot fall back to an unlocked profile), then `sudo restart network-manager`. Jetson reachable again within 5 s, `bobik` kept running.
+- Supplicant config (syslog) has no `bgscan` before or after, so the scans were NetworkManager's own periodic scans.
+
+Result: 8 min of `iw event -t` and 20 Hz ping (9400/9400, max RTT 38 ms): **no scan, no stall**. Before: one 3.7 s scan in 125 s, stalls in 2 of 4 test windows.
+
+Still temporary: `power_save off` (back to on after a reboot). Not yet checked whether power save alone causes stalls (the 142 ms gap with power save on may have been either). The AP runs on 5500 MHz (channel 100), a DFS channel: radar detection can make the AP leave the channel, which the BSSID lock does not prevent.
+
+### 2026-12-05 – AP moved off the DFS channel
+
+Honza changed the ASUS RT-AC66U B1, 5 GHz (SSID `119051`): Control Channel Auto with "include DFS channels" -> fixed **36**, bandwidth 20/40/80 MHz unchanged. Revert guard armed (900 s) during the change, cancelled afterwards. The Jetson reconnected by itself (BSSID unchanged, lock still valid) after a 14.6 s outage; now 5180 MHz, -38 dBm. 60 s ping at 20 Hz: 1200/1200, avg 2.8 ms, max 67 ms.
+
+### 2026-12-05 – Floor rotation attempt 1: motors were off (stall fault works)
+
+`motor_test.py 0 3 ... 0 0.3` on the floor. Motor power was off (Honza). Commands reached the driver; 0.5 s after the first command the firmware sent `ERROR_MSG` 3× (code 1 stall, wheel mask 7), driver logged them as "Unknown message type 6". No ticks. Confirms the stall detection end to end. Log: `~/backups/bobik/tests/driver-floor-rot0.3-*.csv`.
+
+### 2026-12-05 – Floor rotation 0.3 rad/s, 3 s (through driver)
+
+Motors on, casters already at rotation angles. No fault. Log: `~/backups/bobik/tests/driver-floor-rot0.3-1356-b.csv`.
+- First tick about 0.3 s after the first command, last tick in the frame before the zero; driven about 2.7 s.
+- Tick sums FL -137 / FR +136 / R -138 (all within 1 %). Per frame 1..5, target about 2.5; slower pulsing than in the air (dips to 1, never 0).
+- Expected from geometry (equilateral base, side 0.457 m, wheel radius from centre 0.264 m; 621 ticks/m nominal): 137 ticks = 0.221 m = **0.84 rad = 48 deg**; command integral over the 2.7 s driven = 0.81 rad (46 deg), over the full 3 s = 0.90 rad (52 deg).
+- Honza by eye: turned **left (CCW, correct sign)** by **about 50 deg** (front edge was aligned with a floor joint; afterwards the left edge was about 10 deg short of aligned, which would be 60 deg). Centre stayed roughly in place (not measured). Agrees with the tick estimate of 48 deg within the eye-estimate accuracy.
+
+### 2026-12-05 – Floor sideways 0.1 m/s left, 3 s (through driver)
+
+Started from the rotation angles. No fault. Log: `~/backups/bobik/tests/driver-floor-side0.1-1401.csv`.
+- Steering FL +1338 -> +4073, FR -1386 -> -4055, R stayed -4112, in about 1.1 s. FL took the shorter swing to +90 deg and drives with negative ticks (equivalent to -90 deg forward); in the air run from 0 it went to -4115.
+- Wheels started at about 95 % of the swing; driven about 2.0 s (of the 3 s command).
+- Tick sums FL -123 / FR +129 / R +130 = 0.20-0.21 m (621 ticks/m nominal). The time spent steering is not caught up (consistent with the 3 cm catch-up limit). Per frame 1..6, target about 3.
+- Honza: moved **left only, about 24 cm**, no rotation of the robot, no forward/backward component. Ticks gave 20.5 cm (+17 % real vs ticks; forward floor drive was +5 %, rotation about +4 %). Inferred, not verified: part of the extra distance may come from the caster swing itself moving the base (caster trail), or from the nominal 621 ticks/m.
+- After the stop the motors kept humming as if trying to move a little more without enough power. Honza: the problem is more in the caster steering than in the wheels. Data: steering angles after the stop FL 4075, FR -4080, R -4110; a few minutes later FL 4090, FR -4088 (they crept). Firmware (`caster.cpp` `Caster::execute`): steering PWM is 0 only within |error| < 20 units (about 0.45 deg if 90 deg = about 4100 units, inferred); outside it the PWM is at least 60/255 and an integral term grows while the caster does not move. So a caster standing 20-50 units off target under floor friction gets a PWM that cannot move it: humming, then a creep step when the integral is large enough. Honza: the hum was most likely the FL caster steering (it stopped when he nudged FL by hand). Honza on the distance: his measurement was about ±3 cm, so 24 vs 20.5 cm is most likely measurement error; no conclusion about coefficients from this run.
+- Agreed fix (Honza, 2026-12-05): if a caster has not moved for several frames and is within about 1-2 deg of the target, cut the steering PWM until a new target arrives. Done together with step 4 (one firmware change and flash).
+
+### 2026-12-05 – Step 4 started: regulator simulation v2, steering hold in firmware (not flashed)
+
+**Simulation** `scripts/sim/regulator_sim2.py` (new): all three wheels with the common `drive_scale`, integer ticks, motor model with separate time constants for driving / coasting / braking (TAU_UP 0.06 s, TAU_COAST 0.30 s, TAU_BRAKE 0.05 s, **fitted by eye** to the in-air trace, not measured). Unlike `regulator_sim.py` it reproduces the in-air pulsing at 0.10 m/s for FL and R (sim: sd 4.1 / 3.8 ticks, 64 / 59 zero frames in 100; real in air: sd 2.4 / 2.8, 11 / 14 zeros in about 50; FR smooth in the sim but not on the robot).
+
+Mechanism in the sim (inferred for the robot, not verified): unloaded FL/R need PWM 85/65 to break loose but keep running down to about 30; the start kick therefore gives about 10 ticks/frame, the wheel coasts for about 0.3 s after the PWM drops (the firmware never reverses), the distance debt goes far negative, the PWM drops to 0 (= brake), the wheel stops and needs a new kick. In the air it is a stick-slip limit cycle; with a constant extra load of 30 PWM it disappears in the sim.
+
+Variants tried in the sim (wheels in the air and with a constant load; no robot mass in the model):
+- asymmetric debt (ahead clamped at -2 ticks) + PWM floor: smooth but runs ahead without limit (+3..5 cm in 6 s unloaded) and is too slow under 50 PWM load. Rejected.
+- symmetric debt, bias frozen while the wheel is stuck, PWM floor `ff0 + bias` while driving: 0.10 m/s unloaded sd 4.1 -> 0.7 with no distance error, but at 0.05 m/s worse (+8..12 cm). With the floor only while not far ahead, the cycle returns. Not adopted.
+- Conclusion: the in-air pulsing is dominated by unloaded static friction and is not the case that matters. The floor wave (all wheels together, no zero frames) needs a model with robot mass, which needs a longer floor trace first (as planned).
+
+**Firmware (bobik_arduino, uncommitted, built OK, not flashed):** caster steering hold as agreed. `ROTATION_HOLD_ERR` 70 units (about 1.5 deg), `ROTATION_HOLD_FRAMES` 4, `ROTATION_RELEASE_ERR` 140 (about 3 deg). A caster standing still within 1.5 deg of its target for 200 ms gets PWM 0 until the target changes by more than 5 units or the error exceeds 3 deg. Drive regulator unchanged, so the next floor trace is a baseline for it.
+
+PlatformIO venv created at `~/.venvs/pio` (PlatformIO Core 6.2.0).
+
+Flashed 2026-12-05 (motors off, Arduino on workstation USB `ttyUSB1` via by-id): 27540 bytes written and verified, boot check `Enabling DMP...`, `caster_raw` through the driver 20.7 msg/s afterwards. Hex: `~/backups/bobik/arduino/firmware-steerhold-2026-12-05.hex` (md5 62e20761...). Robot on the bench for USB.
+
+### 2026-12-05 – Floor sideways 0.1 m/s left, 6 s, steering-hold firmware (long floor trace)
+
+Casters started straight (reset by the flash). Log: `~/backups/bobik/tests/driver-floor-side0.1-6s-1426.csv` (14 s, incl. 7 s after the stop). No fault.
+- Steering 0 -> 90 deg in 1.5 s; driving 4.5 s. Tick sums FL 286 / FR 285 / R 289 = 0.46 m (621 ticks/m). Mean 3.19 ticks/frame (target 3.11).
+- **Floor wave** (mean of the three wheels, 0.5 s window every 0.25 s): 3.7 5.1 4.5 3.5 2.3 1.5 2.1 3.5 4.1 3.6 2.7 2.2 2.4 2.9 3.4 3.6 3.4. All wheels in phase, period about 1.8 s, decaying; no zero frames. Much slower than the in-air cycle (about 0.5-0.8 s), consistent with the slow double integration (DRIVE_KB bias on the debt) rather than stick-slip. Inference, not verified.
+- **Steering hold:** angles in the 7 s after the stop stayed within FL -4122..-4119, FR -4071..-4066, R -4114..-4106 (no creep; before the fix FL/FR crept 8-16 units in minutes). FR rests about 45 units (1 deg) from R's angle, i.e. within the 1.5 deg hold band (inferred target about -4115).
+- Honza: moved **49-50 cm left**, straight left, no hum from any motor after the stop (steering hold confirmed by ear too).
+- Distance vs ticks: firmware `drive_coef` FL 1.022 / FR 1.068 / R 0.996 gives 0.47 / 0.49 / 0.46 m; real 0.495 m. Implied floor coefficients (0.495 m × 621.2 / ticks): FL 1.075, FR 1.079, R 1.064 (±1 % from the tape). The forward floor drive (31 cm, 184/180/183) gives 1.047 / 1.070 / 1.052 (±3 % from that measurement). All wheels about 5-8 % more distance per tick on the floor than nominal; R does not stand out as in the bridge (1.15). Single runs, input for step 5.
+- Note: for pure strafe all wheel setpoints are equal in metres, so FR should have got about 4 % fewer ticks than FL (coef 1.068 vs 1.022); it got the same (285 vs 286). Not explained.
+
+### 2026-12-05 – Floor model in the simulation (regulator_sim2.py), inconclusive
+
+`regulator_sim2.py` now takes overrides (`TAU_UP=.. TAU_COAST=.. KB=.. KI=.. KP=.. FREEZE=1`) and prints the same 0.5 s wave as the floor analysis. Floor model tried: equal time constants 0.2-1.3 s with constant load 20-40 PWM, and asymmetric (fast up, slow coast).
+- The real floor wave (1.5..5.1 ticks/frame, period about 1.8 s, starting high within 0.5 s) is **not reproduced well**. Closest: TAU 0.8-1.0 s, load 20: period about 2 s but smaller amplitude (2.4..4.6) and a slower start. The model is not good enough to choose gains from.
+- On that model: KB 0.15 -> 0.05 reduces the wave a little (peak 4.6 -> 4.4 at load 20, 4.4 -> 3.6 at load 40) at the cost of more lag under heavy load (-15 mm after 8 s at load 40). KB = 0 with lower KI loses a wheel under load 40 (stays at 0.2x). Freezing the bias while the wheel is stuck had no effect.
+- No firmware change for the drive regulator made yet.
+
+### 2026-12-05 – A/B test of DRIVE_KB 0.05: flashed
+
+Honza chose the robot A/B test. `DRIVE_KB` 0.15 -> 0.05 in `robot_defines.h` (on top of the steering hold, uncommitted). Flashed: 27540 bytes written and verified, `Enabling DMP...`, `caster_raw` through the driver OK. Hex `~/backups/bobik/arduino/firmware-steerhold-kb005-2026-12-05.hex` (md5 744f5c82...). Previous (KB 0.15) `firmware-steerhold-2026-12-05.hex`.
+
+### 2026-12-05 – A/B result: DRIVE_KB 0.05 does not remove the floor wave
+
+Same test as the 14:26 baseline (sideways left 0.1 m/s, 6 s, casters starting straight). Log: `~/backups/bobik/tests/driver-floor-side0.1-6s-kb005-1437.csv`. No fault.
+
+| | KB 0.15 (14:26) | KB 0.05 (14:37) |
+|---|---|---|
+| Driven | 4.50 s | 4.65 s |
+| Tick sums FL / FR / R | 286 / 285 / 289 | 281 / 280 / 279 |
+| Mean ticks/frame (target 3.11) | 3.19 | 3.01 |
+| sd of the per-frame wheel mean | 1.11 | 1.32 |
+| Wave min / max (0.5 s window) | 1.5 / 5.1 | 1.2 / 4.8 |
+| Zero frames | 0 | 3 (start) |
+| Steering spread after stop | 3 / 5 / 8 | 4 / 8 / 7 |
+
+Wave KB 0.05: 1.2 3.1 4.8 4.8 3.4 2.1 1.4 2.1 3.7 4.5 3.7 2.5 2.2 2.6 3.0 3.6 3.8 - same period (about 1.8 s) and amplitude. **The double integration through DRIVE_KB is not the cause** (hypothesis from the first floor drive rejected). Steering hold still fine.
+- Honza: moved **46 cm** (exact). Ticks 280 avg = 0.451 m nominal. Ratio real/ticks 1.02 here vs 1.076 in the 14:26 run (49.5 cm for 286 ticks): 2 % fewer ticks but 7 % less distance. Either slip on the floor, a different start/stop contribution of the caster swing, or a measurement difference. Two runs disagree; step 5 needs repeated runs.
+- Decision (Honza): KB back to 0.15, step 4 deferred, go to step 5. Source reverted; the build is byte-identical to `firmware-steerhold-2026-12-05.hex` (md5 62e20761...). **The Arduino still runs KB 0.05** until the next flash (needs the bench).
