@@ -3,8 +3,8 @@
 
 Sends a ZMQ RADIO/DISH-over-UDP datagram (1 byte group length + group + payload)
 with group "cmd_vel" and payload MsgCmdVel_t = 3x int16 LE (x, y, rotation) * 5000.
-The Arduino has NO watchdog: it keeps the last command until it gets zero,
-so the zero command is always sent at the end (also on Ctrl+C).
+The firmware drives only while commands keep coming; zero is still sent at the
+end (also on Ctrl+C).
 
 Usage: motor_test.py [x_m_s=0.1] [seconds=2] [host=192.168.1.21]
 """

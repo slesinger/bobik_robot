@@ -47,6 +47,23 @@ Today's load, with no arm, is well below that.
 
 **Operating rule:** for long sessions, run on mains power with a cable attached.
 
+### Power distribution board
+
+Perfboard with brass standoffs, hand soldered. Confirmed by Honza (2026-12-04) as the board in the robot. It is hard to reach once installed.
+
+![Solder side of the power distribution board](power-board-solder-side-2022-06-20.jpg)
+
+Photo of the **solder (bottom) side**, 2022-06-20, before installation; left and right are mirrored when seen from the component side. Original: `/home/fotky/2022/20220620_222735.jpg`. No photo of the component side has been found.
+
+Rails, top to bottom, with the hand-written labels:
+
+| Label | Connections visible on the solder side |
+|---|---|
+| `ALL TIME 16V` | red and black wire to `ALL 16V` |
+| `MOTOR 16V` | none to the other rails; feed must be on the component side or external (expected: motor relay, not verified) |
+| `ALL 16V` | from `ALL TIME 16V`; its minus is bridged to the `5V` block |
+| `5V` | thin red and black wire leaving the board edge |
+
 ## 2. Motor drivers
 
 - 3× L298N dual H-bridge, one per caster: channel A drives the wheel and channel B steers. Mounted on 3D-printed pillars (`el-l298n-pilar.stl`).

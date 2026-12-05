@@ -109,8 +109,286 @@ Concurrency (10 s each, 4 cores): one CPU ORB thread 38.6 fps; GPU ORB thread al
 - `~/tegrastats` works but on TK1 it only shows RAM, CPU load, VDE and EDP limit, with no power figures.
 - So the current draw has to be measured outside the Jetson: a USB/DC inline power meter on the 230 V adapter output (or a smart plug), or a shunt/INA219 on the battery line. Until then only estimates are possible. Not decided.
 
+## 2026-12-04
+
+**Arduino checked over USB (robot powered off, Mega on USB only)**
+- Background (2026-11-23): `motor_test.py` reached `bobik_driver`, which wrote the command to `/dev/ttyTHS1`, but the wheels did not move and no data from the Arduino was seen (checked with `strace`).
+- The Mega is a CH340 clone: `/dev/serial/by-id/usb-1a86_USB2.0-Serial-if00-port0` on the workstation. Signature 0x1e9801 (ATmega2560).
+- Backup of flash and EEPROM: `~/backups/bobik/arduino/mega-*-2026-12-04.hex`.
+- **The flash already holds the current firmware:** the first 25,010 bytes are identical to the build of `bobik_arduino` 98086de. Nothing was flashed. The missing/old firmware hypothesis is rejected.
+- USB debug output (9600 baud, 20 s) shows `Enabling DMP...`, so `setup()` runs and the IMU initialises. Whether `loop()` keeps running is not verified (it only writes to Serial3).
+- Next suspect: the Serial3 - level shifter - Jetson UART path. Test: power the robot (motor switch off), stop `bobik_driver`, read `/dev/ttyTHS1` directly at 19200 baud.
+
+**UART test with a temporary diagnostic sketch (robot powered, motor switch off)**
+- With the original firmware, a direct 10 s read of `/dev/ttyTHS1` (driver stopped) gave 0 bytes.
+- Diagnostic sketch (sends a line on Serial3 every second, reports received bytes on USB): the Mega loop ran and `JETSON\n` from the Jetson arrived intact (7/7 bytes). The Jetson received 0 bytes.
+- **Jetson -> Mega works, Mega -> Jetson is broken** (Mega pin 14 TX3 - level shifter - J3A2 pin 65).
+- Since commands can reach the Mega, the broken return path does not by itself explain why the wheels did not move on 2026-11-23. Check motor power (relay, red switch) separately.
+- Original firmware flashed back afterwards.
+
+**Motor power (red switch on)**
+- `motor_test.py` 0.1 m/s: wheels did not move, LEDs on the H-bridges blinked, so control signals reach them.
+- L298N VM to GND measured 0.26 V: no motor supply. No software control of the motor relay found in firmware or driver (`motor_relay` is a stub). Next: trace VM back through the 11 V step-down and the relay.
+
+- Later the same day: `MOTOR 16V` rail on the power distribution board measured 0.26 V, so the supply is already missing at the board (relay, its control or its feed). The LEDs of the three step-downs are dark (not known whether they have LEDs). Board photo: [hardware/electrical.md](hardware/electrical.md#power-distribution-board).
+
+**Motor power fixed, wheels drive**
+- Cause: bad contact on the connector from the motor (red) switch to the power distribution board. The relay between `ALL TIME 16V` and `MOTOR 16V` has `+`, `-`, `S` signal pins; `S` gets 5 V from the Arduino bus.
+- `motor_test.py` 0.1 m/s: only FR turned, slowly (likely too low PWM, about 55/255, by reading the firmware; not measured).
+- `motor_test.py` 0.25 m/s, 2 s: **all three wheels turned forward** (wheels in the air). Steering did not move.
+- Still open: Arduino -> Jetson UART (Mega pin 14), steering test, driver service was once found stopped for unknown reason.
+
+**Steering test and UART recheck**
+- `scripts/steer_test.py 0.1 3` (left 90, straight, right 90, straight): casters steered as expected; FR wheel turned a bit more than the others.
+- `/dev/ttyTHS1` read again with the original firmware: still 0 bytes. Honza confirmed the level shifter is in place (4 wires on the Jetson side).
+- Next: temporary sketch toggling TX3 (pin 14) slowly, trace with a multimeter: pin 14, shifter HV, shifter LV, J3A2 pin 65. Motor red switch off during that test. Jetson was shut down with `poweroff`.
+
+**Arduino -> Jetson link fixed**
+- Cause: the TX3 (Mega pin 14) wire was loose.
+- `/dev/ttyTHS1` with the original firmware: 10,908 bytes in 10 s (about 1.1 kB/s, consistent with 20 frames/s). Frame content and CRC not checked yet. `bobik_driver` restarted.
+
+**Wheel tick sensors**
+- One IR slot sensor had fallen off (FR, re-glued by Honza).
+- `scripts/jetson/tick_test.py 0.25 4` (run on the Jetson with the driver stopped), wheels in the air. Ticks/s FL / FR / R: before the fix 153 / 13 / 168, after 124 / 111 / 129. Nominal for 0.25 m/s is about 155.
+- All wheels were slower in the second run; cause unknown (open-loop speed; battery voltage not checked).
+- Arduino frames decode correctly at 20 Hz; steering angles at rest within 0.4 deg of zero.
+
+**Speed sweep and command timing (wheels in the air)**
+- Sweep 0.15-0.40 m/s, 2 x 8 s each, commands about every 55-60 ms: large scatter between identical runs, little increase above 0.25 m/s. Log: `~/backups/bobik/tests/tick-sweep-2026-12-04.log`.
+- A/B 0.2/0.3/0.4 m/s, command period 50 ms vs 25 ms (`tick-period-ab-2026-12-04.log`). Ticks/s averaged over two runs, FL / FR / R:
+  - 0.20: 50 ms 114 / 116 / 126; 25 ms 243 / 242 / 274 (nominal 124)
+  - 0.30: 50 ms 181 / 175 / 194; 25 ms 256 / 271 / 307 (nominal 186)
+  - 0.40: 50 ms 185 / 175 / 199; 25 ms 235 / 278 / 316 (nominal 248)
+- Command timing strongly affects wheel speed. Explanation from the code (`Caster::clean_afer_execute`): the drive target is cleared every 50 ms frame; a frame without a new command brakes and restarts the PWM ramp.
+- With regular commands the open-loop drive runs well above the commanded speed at low settings.
+- R wheel reads about 10-15 % more than FL/FR. FL lagged FR at 0.4 m/s with 25 ms. Motor vs sensor cause not separated.
+- `tick_test.py` now sends every 25 ms by default.
+
+**Command timeout in the firmware (built, not yet flashed)**
+- Correction: the earlier statement that the Arduino keeps driving after the stream stops was wrong. The original firmware cleared the drive target every 50 ms frame; only the steering target persists.
+- Change agreed with Honza: keep the stream semantics. The drive target is now held between frames and cleared after 2 missed messages (`CMD_PERIOD_MS` 50, timeout 125 ms, stop within about 175 ms; Honza's maximum is 200 ms). Streams slower than about 10 Hz will stutter.
+- Rate: nothing in the repos publishes `cmd_vel` periodically; Nav2 is configured with `controller_frequency: 20.0`.
+- Original firmware: `~/backups/bobik/arduino/firmware-98086de-original.hex`. The change is not committed.
+
+- Flashed. The first (incremental) build hung at boot (no USB output, no frames); a **clean** build of the same source boots and sends frames. Always run `pio run -t clean` after header changes. Motion test of the new timeout still pending.
+
+**Command timeout verified (wheels in the air, 0.15 m/s, commands about every 55-60 ms)**
+- Run with zero stop: ticks/s FL / FR / R 120 / 145 / 175.
+- Run with the stream cut and no zero: last tick seen 0.10 s after the observation started. Timeout works.
+- **FL gave 0 ticks in the whole second run** (475 in the first). Not yet known whether the wheel or only the sensor stopped.
+
+**FL dropouts: low-power start**
+- 5 x 3 s at 0.15 m/s: FL gave 0 ticks in 2 runs (whole run), 133-159 ticks/s in the other 3.
+- 5 x 3 s at 0.20 m/s: FL ran in all 5, ticks/s FL 203-210, FR 210-214, R 232-242.
+- Honza's explanation: FL was binding and did not start at low power. Consistent with the data. Keep the minimum test speed at 0.20 m/s until there is closed-loop speed control.
+
+## 2026-12-05
+
+**Wheels lubricated; drive mechanics assessment (Honza)**
+- Silicone spray did not help much: the 90-degree gear stage and the bearings are not the problem.
+- The main problem is backlash, in the 90-degree gear and especially in the gearbox inside the motor.
+- Decision: no mechanical rework for now. If backlash or unreliable wheel control (including PID) turns out to be the weakest point, the casters may be redesigned from scratch, including buying better motors.
+
+**Tick verification against video (wheels in the air, 0.20 m/s, 12 s, commands every 50 ms)**
+- Ticks (drive + after stop) FL / FR / R: 3008 / 2585 / 3017.
+- FR revolutions counted by Honza from video: 11.6. That gives 223 ticks/rev against 240 nominal (CAD `PolarPattern002`: 120 slots), 7 % low. One measurement only.
+- Possible causes, not separated: missed edges; coast ticks after zero are multiplied by 0 in the firmware (`last_frame_ticks_dir`); counting error.
+- The first attempt did not move: motors off, and the rear caster had been turned 83 degrees by hand.
+
+- FL and R filmed the same way (separate runs). Coast after stop about 0.1 rev on each wheel, included below.
+
+| Wheel | Ticks | Revolutions (video) | Ticks per rev | vs 240 |
+|---|---|---|---|---|
+| FL | 3089 | 13.35 | 231 | 96 % |
+| FR | 2585 | 11.7 | 221 | 92 % |
+| R | 3059 | 12.9 | 237 | 99 % |
+
+- Conclusion: ticks are good enough for slow speed correction. Use per-wheel ticks/rev (one measurement each). At a 0.20 m/s command the wheels really run at roughly 0.4 m/s in the air.
+
+## Next session (agreed 2026-12-04)
+
+1. Honza lubricates the wheels with silicone spray (keep it off belts, slotted discs and IR sensors).
+2. Verify ticks independently: tape mark on each wheel, run one direction about 12 s, count revolutions (video) and compare with `ticks / 240`.
+3. Closed-loop wheel speed in the firmware: calibrated feed-forward PWM, slow and limited tick correction over several frames, short kick on start, disable correction for a wheel that gives no ticks; keep the command-stream behaviour.
+4. First floor drive; check the Nav2 `/cmd_vel` -> `bobik_bridge` -> driver path.
+- Uncommitted: firmware change in `bobik_arduino`, new scripts and docs in `bobik_robot`.
+
 ## Next
 
 - Test Kinect (libfreenect, already on the Jetson) on the old system.
-- Flash `bobik_arduino` and run the old stack once.
+- Verify sensor data from the Arduino (casters, ticks, IMU), add a command watchdog, run the old stack once.
 - Baseline per subsystem, then the square test.
+
+### 2026-12-05 – Existing correction coefficients (checked before writing the regulator)
+
+- `bobik_arduino`: **no** drive correction coefficients, neither in the code nor found in the history search. Nominal 240 edges/rev, diameter 0.123 m. (Steering `zero_position` per caster is a calibration, not touched.) Raw ticks in today's test are therefore unaffected by earlier calibration.
+- `bobik_bridge/src/bobik_bridge.cpp`: `REAL_WORLD_COEF_A/B/C` = 1.028 / 1.028 / 1.15 (FL / FR / R), "adjusting for real world measurements", used **only in odometry**. Introduced in 00d61a3 (2022-07-08); before that a single 1.077.
+- **Correction of the tick table:** firmware drops coast ticks (direction 0 after zero command), so ticks must be compared with revolutions *without* the ~0.1 rev coast. I had added it. Assumes the video counts (13.25 / 11.6 / 12.8) exclude coast.
+
+| Wheel | Ticks | Revs | Ticks/rev | Implied coef (240 / t) | Bridge coef |
+|---|---|---|---|---|---|
+| FL | 3089 | 13.25 | 233 | 1.03 | 1.028 |
+| FR | 2585 | 11.6 | 223 | 1.08 | 1.028 |
+| R | 3059 | 12.8 | 239 | 1.00 | 1.15 |
+
+- Single in-air measurement per wheel; the 2022 coefficients may also include floor effects (unknown how they were measured). R disagrees clearly. A measured straight floor drive should decide.
+
+### 2026-12-05 – Honza's clarifications on coefficients (supersedes the table above)
+
+- Bridge `REAL_WORLD_COEF_*` were measured by Honza: real 5 m forward drive on the floor, coefficients derived from ticks (so they include floor effects).
+- Today's video revolution counts **included** the ~0.1 rev coast, so it must be subtracted:
+
+| Wheel | Ticks | Revs without coast | Ticks/rev | Coef (240 / t) |
+|---|---|---|---|---|
+| FL | 3089 | 13.15 | 234.9 | 1.022 |
+| FR | 2585 | 11.5 | 224.8 | 1.068 |
+| R | 3059 | 12.7 | 240.9 | 0.996 |
+
+- Decision (Honza's proposal): motor control uses these new no-load values as the best estimate, hoping extra load distributes over the wheels (influence of the other wheels can't be excluded in a floor measurement). Bridge odometry coefficients unchanged for now.
+
+### 2026-12-05 – Requirement for wheel control (agreed with Honza)
+
+- Setpoint is velocity; the base must do all it can to fulfil the command from above, using its fast inner loop, rather than leaving errors for Nav2 to correct through odometry.
+- PI on ticks is therefore important, including catching up the missed distance, but only up to a safe limit.
+- Proposed, awaiting confirmation: max debt 3 cm per wheel; limited extra catch-up speed; debt cleared on command stream stop, direction change and caster-rotation hold; slow all wheels together if one cannot keep up; stop all drive if a wheel gives no ticks for 0.5 s.
+
+### 2026-12-05 – Wheel speed regulator written (compiles, NOT flashed yet)
+
+Honza's decisions: (1) if a wheel can't keep up, all wheels slow down together; (2) a wheel without ticks stops the whole drive and reports an error, later spoken by the robot's speaker (prepare it in Arduino); (3) 3 cm max debt is a good first estimate. Floor slip is not a concern (good grip); caster angle sensors are absolute and reliable. Lidar is loud: stop it when not needed.
+
+Implemented in `bobik_arduino` (uncommitted; previous uncommitted state saved in `~/backups/bobik/arduino/pre-regulator-uncommitted.diff`):
+- Per-wheel regulator on float ticks/frame: feed forward + PI on missed distance (clamped to 3 cm) + slow load bias + overspeed guard; per-wheel `drive_coef` 1.022 / 1.068 / 0.996. Never drives in reverse to brake.
+- Common `drive_scale`: start ramp, and slow down of all wheels when one can't keep up.
+- Stall (0.5 s no ticks, >=5 expected): drive stops, latched until commands stop or ask for zero. Message `ERROR_MSG` = 6: {code 1, wheel mask, seq, 0}, 3 frames. **Driver does not decode it yet** (logs "Unknown message type"); speech is to be done above.
+- Fixed `speed_cap` (took max instead of min of the ratios).
+- Lidar: off after boot, on with any non-zero drive command, off after 5 min idle; new `LIDAR_CMD` = 2 (`FA 02 on 0`). **Driver/bridge don't send it yet**, needed before Nav2/SLAM can get scans without driving first.
+- Constants moved to `lib/robot/robot_defines.h`; gains and `ff_pwm0` / `ff_pwm_per_tick` are ESTIMATES. Host simulation (simple motor model, not the robot): stable, lag about 1 mm.
+- Open: `bobik_driver` source says 115200 baud while the Arduino uses 19200; check what runs on the Jetson before changing the driver.
+- Next: PWM sweep with the currently flashed (open-loop) firmware to calibrate feed forward, then flash.
+
+### 2026-12-05 – Error channel and operating mode (supersedes the lidar rule above)
+
+- Honza: voice output will be connected to ROS at the high level; the firmware only reports faults over the sensor channel. Logging on the Arduino itself is useless (debug print removed). Voice path described in plan.md 6.1.
+- Honza: the lidar must not depend on movement; a standing robot in use may need it. Distinguish development vs operations.
+- Implemented: mode in EEPROM address 0 (0xD5 = development, anything else = operations), `MODE_CMD` (`FA 02 <0 ops|1 dev> 00`), new `scripts/jetson/set_mode.py` (not yet on the Jetson). Idle timeout removed. Compiles, not flashed.
+
+### 2026-12-05 – Feed-forward sweep (wheels in air, old open-loop firmware, 4 s per step, 50 ms commands)
+
+Mean ticks per 50 ms frame after 1 s. PWM derived from the old code (int ticks mapped 0..14 -> 0..255, 25 % ramp ends 1 below target).
+Raw log: `~/backups/bobik/tests/sweep-ff-2026-12-05.log`.
+
+| Command m/s | PWM | FL | FR | R |
+|---|---|---|---|---|
+| 0.07 | 35 | 0 | 0 | 0 |
+| 0.10 | 53 | 0 | 4.82 | 0 |
+| 0.14 | 71 | 0 | 8.13 | 9.58 |
+| 0.17 | 90 | 10.44 | 9.77 | 11.66 |
+| 0.20 | 108 | 13.15 | 11.42 | 13.27 |
+| 0.26 | 144 | 14.87 | 12.35 | 14.67 |
+| 0.33 | 181 | 14.63 | 13.48 | 15.43 |
+
+- Break-loose PWM differs: FL 72..90, FR <= 53, R 54..71. Speed saturates around 15 ticks/frame (about 0.48 m/s unloaded); 0.4 m/s (12.4) leaves little reserve for FR, floor load not measured yet.
+- Config (estimates fitted to few points): ff FL 25 + 6.3*t, FR 21 + 7.1*t, R 20 + 5.8*t; start_pwm 95 / 70 / 80.
+- Added start kick (2+ frames without tick and >= 5 ticks behind). Stall is counted only while behind. Simulated with these curves: mean speed within 2 % for 0.03..0.3 m/s, no false stall, blocked wheel detected; with +30 PWM load, 0.03 m/s is jerky (stick-slip).
+- Build copied to `~/backups/bobik/arduino/firmware-regulator-2026-12-05.hex`. Not flashed yet.
+
+### 2026-12-05 – Regulator firmware flashed
+
+Flashed and verified over USB (27342 bytes), healthy boot message. Previous firmware saved as `~/backups/bobik/arduino/flash-before-regulator-2026-12-05.hex`. Not yet tested with motors. `tick_test.py` now prints expected ticks and fault messages.
+
+### 2026-12-05 – Test 1 with regulator firmware: motors off (PASS)
+
+`tick_test.py 0.2 3 0.05` with motor power off: no ticks, `FAULT code 1 wheel mask 7 seq 1` received on the Jetson serial link. Lidar spins after power-up (operations mode). `tick_test.py`, `set_mode.py` copied to `~` on the Jetson. Log: `~/backups/bobik/tests/stall-motors-off-2026-12-05.log`.
+
+### 2026-12-05 – Test 2 (motors on, wheels in air): interrupted, Jetson went unreachable
+
+`~/backups/bobik/tests/regulator-1-2026-12-05.log`. At 0.03 m/s all wheels moved, no fault, coast after stop 0..1 tick.
+
+| Wheel | Mean ticks/frame after 1 s | Expected | Per frame min..max | First tick |
+|---|---|---|---|---|
+| FL | 0.85 | 0.91 | 0..6 | 0.59 s |
+| FR | 0.85 | 0.87 | 0..2 | 0.48 s |
+| R | 0.81 | 0.94 | 0..9 | 0.59 s |
+
+FL and R are jerky at 0.03 (max 6 and 9 ticks in a frame). During the 0.05 run the SSH output stopped and the Jetson no longer answers ARP/ping (workstation network OK). Cause unknown (power, hang, cable).
+
+### 2026-12-05 – Cause of the Jetson dropout: kernel log flood from the Arduino UART
+
+Read-only analysis after the power cycle. Saved: `~/backups/bobik/tests/console-ramoops-2026-12-05-hang.log` (from `/sys/fs/pstore/console-ramoops`).
+
+Measured:
+- The previous kernel was still running until about 10:25:27 UTC (last ramoops time 5882.97 s), i.e. until the power cycle. It did not panic.
+- The last ~109 s of its console hold 17 547 lines, only `serial-tegra serial-tegra.1: Got overrun errors` (11 217) and `Got Break` (6 324), one per ~6 ms. `serial-tegra.1` = `ttyTHS1` = Arduino link.
+- `syslog` ends at 10:17:05 followed by NUL bytes (unflushed data lost); the test run at ~10:19 is not in it.
+- Boot cmdline has `console=ttyS0,115200n8`, `kernel.printk` = `4 4 1 7`, so these error messages go to the serial console.
+- After reboot: 0 such errors, `ttyTHS1` at 19200.
+
+Inferred: synchronous printing to a 115200 serial console takes ~5 ms per line, so the error flood sustained itself (late interrupt handling -> more overruns -> more messages) and starved WiFi and user space. What started the flood is unknown (candidates: port reopened between test runs with data queued; disturbance on the RX line / level shifter when motors started).
+
+Proposed, not yet applied: `kernel.printk` console level 3 (runtime + `/etc/sysctl.d/`), so the messages stay in the ring buffer but are not printed on the console.
+
+### 2026-12-05 – Test 2 repeated: regulator with wheels in air (completed)
+
+Applied on the Jetson before the test (approved): `/etc/sysctl.d/60-bobik-console.conf` with `kernel.printk = 3 4 1 7` (persistence across reboot not yet verified). The Jetson copy of `tick_test.py` had 260 NUL bytes at the end from the power cut; re-uploaded.
+
+5 s per speed, command period 50 ms, test runs detached on the Jetson. No firmware fault, no Jetson dropout, 0 serial errors during the steps (1 after `bobik` was started again). Log: `~/backups/bobik/tests/regulator-2-2026-12-05.log`.
+
+Mean ticks/frame after 1 s (measured / expected), then per-frame min..max:
+
+| m/s | FL | FR | R |
+|---|---|---|---|
+| 0.05 | 1.76 / 1.52 (0..12) | 1.35 / 1.45 (0..7) | 1.74 / 1.56 (0..9) |
+| 0.10 | 3.00 / 3.04 (0..5) | 2.85 / 2.91 (0..6) | 3.17 / 3.12 (0..8) |
+| 0.20 | 5.85 / 6.08 (0..11) | 5.70 / 5.82 (2..10) | 6.29 / 6.24 (3..8) |
+| 0.30 | 9.07 / 9.12 (0..13) | 8.57 / 8.72 (2..12) | 9.26 / 9.35 (6..12) |
+
+- 0.10..0.30 m/s: mean within 4 % of the target on all wheels.
+- 0.05 m/s: -7..+16 % and jerky.
+- Open: FL has at least one frame with 0 ticks at 0.20 and 0.30 m/s. Real hesitation or counting dropout is not known; needs a per-frame trace.
+
+### 2026-12-05 – set_mode.py test (motors off)
+
+`set_mode.py dev` / `ops` works: lidar serial output 1792 bytes/2 s before, 0 in `dev`, 1685 after `ops`. `bobik` is restarted by the script. Robot left in `dev`; persistence of the mode (EEPROM) and of `kernel.printk` across a power cycle not yet verified. Log: `~/backups/bobik/tests/set-mode-2026-12-05.log`.
+
+### 2026-12-05 – XV-11 data check: lidar is fine (earlier "corrupted data" finding was a measurement error)
+
+The first captures used `stty -F /dev/ttyUSB0 115200 ...; cat /dev/ttyUSB0`. With the CH340 and its driver on the Jetson's 3.10 kernel, a rate set before a re-open is not in effect on the adapter: this gave about 830 bytes/s of garbage (as at 9600). Setting the rate while the port is held open gives 9194 bytes/s and 417 valid packets/s (nominal about 9900 and 450). **To read this port by hand: open it first, then set the rate.**
+
+End to end, received on the workstation (UDP :7655) from the running `bobik_driver`: `lidar_ranges` 5.0 msg/s, 258/360 values between 60 and 6000 mm (338..2978, median 752); `caster_raw` 21 msg/s, `imu` 20.8 msg/s. The remaining 102 lidar values were not examined.
+
+Also verified after a power cycle: `dev` mode persisted (0 bytes from the lidar) and `kernel.printk` = `3 4 1 7`. Honza confirms the lidar is quiet in `dev` (only the Jetson fan is audible, accepted) and that lidar, RViz and mapping worked before (map errors from inaccurate odometry). Robot left in `dev`.
+
+### 2026-12-05 – Per-frame tick trace, wheels in air (FL stutter)
+
+`tick_test.py <v> 8 0.05 trace` (new `trace` option). Log: `~/backups/bobik/tests/trace-fl-2026-12-05.log`. No fault, means within 4 % of target.
+
+Measured:
+- The wheel speed dips periodically. FL at 0.20 m/s: 0 ticks for 5 consecutive frames (250 ms), twice; FL decline and recovery are gradual (e.g. 6 5 3 0 0 0 0 0 7 11 14), followed by overshoot.
+- Autocorrelation period for FL and FR is one wheel revolution at both speeds (FL 0.95 / 0.96 rev, FR 1.00 / 0.95 rev; time period 1.85-1.95 s at 0.20, 1.25 s at 0.30), so it depends on wheel angle, not on time.
+- FR has single zero frames about once per revolution. R: no zero frames; smooth at 0.30 (sd 0.93 tick), weaker ripple at 0.20.
+
+Inferred, not verified: a tight spot in the FL/FR drive train (gradual slowdown), or the IR sensor losing slots in one part of the disc (FR sensor was re-glued; video counts gave FR 224.8 ticks/rev vs 240 nominal). To tell apart: watch a tape mark on the wheel at 0.20 m/s - a visible pause means mechanics.
+
+### 2026-12-05 – Stutter confirmed as mechanical (baseline before lubrication)
+
+Honza watched a 15 s run at 0.20 m/s (`~/backups/bobik/tests/watch-fl-2026-12-05.log`): the visible motion matched the data, the wheel always caught the same way. Cause per Honza: imperfectly machined gearing (casters were built without good tools or material, before 3D printing). The IR sensors are not the cause.
+
+Wheel position ripple against ideal constant speed (linear drift removed, wheels in air): FL 5.9 cm peak-to-peak in the worst 2 s (rms 1.9 cm), FR 4.8 cm (1.1), R 2.5 cm (0.5). Zero/one-tick dips in 15 s: FL 12, FR 8, R 0. Effect under floor load not measured yet.
+
+Honza's decision (2026-12-05): the gearing cannot be lubricated any better, so the test is not repeated. Expectation (estimate, to be checked on the floor): with the robot's mass loading the motors the stutter will matter less. Next: first floor drive in a small room.
+
+### 2026-12-05 – Stream-cut stop with regulator firmware, wheels in air (PASS)
+
+`tick_test.py <v> 2 0.05 nozero`, two runs each at 0.10 and 0.20 m/s: last tick 0.10, 0.13, 0.13, 0.11 s after the commands were cut. Log: `~/backups/bobik/tests/stream-cut-2026-12-05.log`.
+
+### 2026-12-05 – First floor drive with regulator firmware: 0.10 m/s, 3 s, straight
+
+Log: `~/backups/bobik/tests/floor-1-2026-12-05.log` (first attempt aborted by a bug in the angle check, robot did not move). No fault, casters stayed within 0.4 deg.
+
+Measured ticks (drive + after stop): FL 184, FR 180, R 183, i.e. about 30 cm each with the current coefficients. First tick 0.32-0.38 s.
+
+Speed was not constant: all three wheels together rose to 5-6 ticks/frame, fell to 1-2 for about 0.7 s and rose again (target about 3). Because it is common to all wheels it is probably not the gearing; inferred cause: the regulator oscillates with the robot's mass (it integrates the distance debt twice: `DRIVE_KI` on debt plus `DRIVE_KB` bias). Not verified.
+
+Distance, sideways drift and rotation by tape measure: to be filled in.
+
+Honza's observation of that drive: travelled 31 cm (tape measure; commanded 30 cm), straight; calm motion, speed not completely uniform; overall satisfied.

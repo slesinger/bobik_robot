@@ -195,3 +195,26 @@ Order: layers 1 and 3 in Phase 1–2, layer 4 by Phase 4, layer 2 together with 
 - Exact motor driver and encoder parts, after the mechanics thread.
 - Keep the XV-11 or buy a new lidar.
 - Navigation stack for M2: a simple custom planner or Nav2.
+
+## 6. Follow-ups from the 2026-12 bring-up
+
+### 6.1 Fault reporting by voice (end-to-end path still to be built)
+
+The robot shall say out loud when something is wrong. Voice output is connected to ROS at the high level.
+
+| Step | Where | State |
+|---|---|---|
+| 1. Detect the fault and send it in the sensor stream: `ERROR_MSG` (type 6), `{code, detail, seq, 0}`, sent in 3 consecutive frames. Code 1 = drive stall, detail = wheel mask (bit 0 FL, 1 FR, 2 R) | Arduino | flashed 2026-12-05; motors-off test passed (`ERROR_MSG` received on the Jetson) |
+| 2. Decode it, write it to the driver log, forward it over ZeroMQ (new group, e.g. `error`) | `bobik_driver` | to do |
+| 3. Publish it in ROS 2 (topic and central log `/rosout`, or `/diagnostics`); remove duplicates by `seq` | `bobik_bridge` / `bobik_base` | to do |
+| 4. Turn it into a Czech sentence and speak it (TTS, see Phase 6) | ROS high level | to do |
+| 5. Play it on the robot's speaker | Jetson audio | to do |
+
+Until step 2 is done the current driver only logs "Unknown message type 6" and may misread the rest of that serial buffer.
+
+### 6.2 Operating mode: operations / development
+
+- Operations (default): the lidar spins whenever the robot is powered, also when standing still.
+- Development: the lidar is stopped to keep the bench quiet.
+- Today the mode is stored in the Arduino EEPROM and switched with `scripts/jetson/set_mode.py ops|dev` (`MODE_CMD`, type 2).
+- To do: report the current mode in the sensor stream and show/announce it at the high level, so that a forgotten development mode is noticed (no scans for navigation); allow switching from ROS without stopping the driver.
