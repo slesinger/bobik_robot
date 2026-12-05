@@ -6,7 +6,7 @@ This is the entry point to the AI-maintained documentation. Everything in `docs-
 |---|---|
 | [repositories.md](repositories.md) | Map of the sibling repos (arduino, driver, web), their interfaces, and how Claude sees them |
 | [project-goals.md](project-goals.md) | Why the project restarted, principles, budget, milestones |
-| [plan.md](plan.md) | Target architecture and the phased plan |
+| [plan.md](plan.md) | **Start with section 0: current state, next steps, working rules.** Then target architecture and the phased plan |
 | [phase0-log.md](phase0-log.md) | Chronological log of the Phase 0 bring-up: measurements, backups, tests, decisions |
 | [hardware/mechanical.md](hardware/mechanical.md) | Frame, caster modules, torso, dimensions, kinematic tree |
 | [hardware/electrical.md](hardware/electrical.md) | Power distribution, motor drivers, Arduino and Jetson pinouts, sensors |
@@ -19,7 +19,7 @@ This is the entry point to the AI-maintained documentation. Everything in `docs-
 
 | Subsystem | State |
 |---|---|
-| Triangular aluminium base, 3 swerve casters (steer + drive) | built; not driven for about 3 years |
+| Triangular aluminium base, 3 swerve casters (steer + drive) | built; drives again since 2026-12-05 (see plan.md section 0) |
 | Torso mast with lift (NEMA 17 + trapezoidal screw) | built, stepper not wired, body plate empty |
 | Head, arm | designed only |
 | Jetson TK1 + Arduino Mega 2560 | built |

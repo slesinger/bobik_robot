@@ -392,3 +392,7 @@ Speed was not constant: all three wheels together rose to 5-6 ticks/frame, fell 
 Distance, sideways drift and rotation by tape measure: to be filled in.
 
 Honza's observation of that drive: travelled 31 cm (tape measure; commanded 30 cm), straight; calm motion, speed not completely uniform; overall satisfied.
+
+### 2026-12-05 – Repositories tidied, handover written
+
+At Honza's request: bring-up work merged into `main` of `bobik_arduino` and `bobik_robot`; `bobik_driver` reset to `origin/main` (`844438e`, 19200 baud, same commit as on the Jetson, so the earlier "115200 in code" note came from a stale local copy), discarded changes saved in `~/backups/bobik/bobik_driver-discarded-2026-12-05/`. Nothing pushed. Tools kept: `scripts/sim/regulator_sim.py`, `scripts/arduino_boot_check.py`, `scripts/jetson/floor_test.sh`, `scripts/jetson/lidar_check.py`. Handover: [plan.md](plan.md) section 0.

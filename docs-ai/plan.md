@@ -4,6 +4,67 @@
 > Inputs: [hardware/](hardware/mechanical.md), [software-legacy.md](software-legacy.md) and [project-goals.md](project-goals.md).
 > Prices are rough estimates (CZK, late 2026) and must be checked before buying.
 
+## 0. Current state and next steps – start here (2026-12-05)
+
+Sections 1–5 are the long-term target. The work in progress is getting the **legacy stack** driving well; this section is the handover for it. Details and measurements are in [phase0-log.md](phase0-log.md), the follow-ups in section 6.
+
+### 0.1 Where things stand
+
+- The robot drives. First floor drive with closed-loop wheel speed: commanded 30 cm at 0.10 m/s, measured 31 cm, straight, calm but not completely uniform speed. Honza is satisfied.
+- Driven so far **only with `bobik_driver` stopped** (`tick_test.py` talks to the Arduino directly), and on the floor **only straight forward**.
+
+| Repository | State |
+|---|---|
+| `bobik_arduino` | `main`, commit `e72505c` (regulator), not pushed. **Flashed firmware is byte-identical to a build of it** |
+| `bobik_robot` | `main`, bring-up scripts and notes, not pushed. `docs/CAD/head_pan_link/*` modified by Honza, unrelated, leave alone |
+| `bobik_driver` | `main` = `origin/main` `844438e`, the same commit as the source on the Jetson (`/home/ubuntu/bobik_driver`), Arduino at 19200 baud. Old local changes (chrony notes in README) discarded, copy in `~/backups/bobik/bobik_driver-discarded-2026-12-05/` |
+| `bobik_bridge` | `master` `222a44e`, untouched |
+
+- **Jetson:** `ssh ubuntu@192.168.1.21` (key, passwordless sudo), WiFi only. Upstart job `bobik` (`sudo stop|start bobik`). `/etc/sysctl.d/60-bobik-console.conf` sets `kernel.printk = 3 4 1 7` (added 2026-12-05, persists). Test scripts are copied to its home directory.
+- **Arduino mode:** `development` (lidar stopped, stored in EEPROM). Before mapping or navigation run `python set_mode.py ops` on the Jetson.
+- **Workstation:** 192.168.1.2.
+
+### 0.2 Next steps, in the order agreed with Honza
+
+1. ~~Commit~~ done.
+2. **Drive from the workstation through `bobik_driver`** (the path Nav2 will use), wheels in the air first. `scripts/motor_test.py 0.1 3` sends at 20 Hz. Check speeds and stop from `caster_raw` (UDP :7655, datagram = 1 byte group length, group, payload; 6 × int16 = angle, ticks per caster). Not yet verified with the new firmware.
+3. **Rotation in place and sideways** on the floor. `tick_test.py` drives only forward; extend it or use the ZeroMQ scripts. Keep drives short and bounded (small room).
+4. **Smooth the speed regulator.** On the floor all three wheels rose and fell together (about 1..6 ticks/frame around a target of 3). Suspected, not verified: the distance debt is integrated twice (`DRIVE_KI` and `DRIVE_KB`). Get a longer floor trace first; `scripts/sim/regulator_sim.py` has no robot inertia yet.
+5. **Longer floor drive** to calibrate the wheel coefficients, mainly the rear one (firmware 0.996 from no-load counting, `bobik_bridge` uses 1.15 in odometry).
+
+Later: `bobik_bridge` / teleop / Nav2 path (the bridge sends one command per `Twist`, so the publisher must repeat faster than every 125 ms), section 6.
+
+### 0.3 Rules for working with the robot
+
+- Honza writes Czech; answer in Czech. Docs in `docs-ai/` stay in English; record every answer, measurement and estimate.
+- **Ask before the motors run.** Tell Honza whether the wheels must be in the air or on the floor, wait until they say the motors are on; for floor drives they stand at the red switch and say "jed". Nothing detects obstacles.
+- Tell Honza to switch the motors off before connecting or flashing the Arduino by USB.
+- **Command stream rule (must not change):** the robot drives only while commands keep coming and stops after 2 missed ones (125 ms).
+- Read-only first; ask before changing anything on the Jetson. Shell work on the robot visible in tmux session `bobik` where practical (`TERM=xterm ssh ...`).
+- **`/dev/ttyUSB0` on the workstation is the Home Assistant SkyConnect stick: never touch it.** The Arduino is `/dev/serial/by-id/usb-1a86_USB2.0-Serial-if00-port0` when plugged in.
+- Commit or push only when asked.
+- Requirements for the base: it must fulfil the velocity command itself (not leave errors to Nav2); catch up missed distance up to 3 cm; a slow wheel slows the others; a wheel without ticks stops the drive and reports a fault. Precision matters more than speed.
+
+### 0.4 Build, flash, test
+
+- PlatformIO: the system `pio` is broken. Make a venv (`python3 -m venv ~/.venvs/pio && ~/.venvs/pio/bin/pip install platformio`). In `bobik_arduino` **always `pio run -t clean` before `pio run`** (incremental builds hung).
+- Flash (Mega on workstation USB, motor power off): `A=~/.platformio/packages/tool-avrdude; $A/avrdude -C $A/avrdude.conf -p atmega2560 -c wiring -P <port> -b 115200 -D -U flash:w:.pio/build/megaatmega2560/firmware.hex:i`, then `python3 scripts/arduino_boot_check.py` (expects `Enabling DMP...`).
+- Firmware backups: `~/backups/bobik/arduino/` (`firmware-regulator-2026-12-05.hex` = flashed now, `firmware-98086de-original.hex` = before). Test logs: `~/backups/bobik/tests/`.
+- Scripts on the Jetson, with `bobik` stopped: `tick_test.py [speed] [seconds] [period] [nozero] [trace]` (use period 0.05), `floor_test.sh`, `lidar_check.py` (not run in its current form). `set_mode.py ops|dev` stops and starts `bobik` itself.
+
+### 0.5 Known issues and traps
+
+| Issue | Note |
+|---|---|
+| Jetson once became unreachable | Flood of `serial-tegra` errors from the Arduino UART printed to the 115200 console. Console printing is now off for them; the trigger is unknown and single errors still appear when the port is opened |
+| `bobik_driver` does not know `ERROR_MSG` (type 6) | It logs "Unknown message type" and may misread the rest of that buffer. Also does not send `MODE_CMD` |
+| FL and FR gearing catches once per revolution | Mechanical, visible in the air, cannot be lubricated better; on the floor much less visible. Casters may be redesigned only if they turn out to limit precision |
+| Low speed (≤ 0.05 m/s) is jerky | In the air; not tuned |
+| Hard power-off of the Jetson | Zeroed the tail of recently written files; check md5 after copying, `sync` before switching off |
+| Reading the lidar port by hand | Open the port first, then set 115200, otherwise garbage (CH340, old kernel) |
+| `bobik_arduino/test/*DISABLED` | Use the old API |
+| Jetson clock and logs | Boot entries show 1 January until NTP syncs; use `grep -a` on `/var/log/syslog` |
+
 ## 1. Target architecture
 
 ```
