@@ -531,3 +531,46 @@ Same test as the 14:26 baseline (sideways left 0.1 m/s, 6 s, casters starting st
 Wave KB 0.05: 1.2 3.1 4.8 4.8 3.4 2.1 1.4 2.1 3.7 4.5 3.7 2.5 2.2 2.6 3.0 3.6 3.8 - same period (about 1.8 s) and amplitude. **The double integration through DRIVE_KB is not the cause** (hypothesis from the first floor drive rejected). Steering hold still fine.
 - Honza: moved **46 cm** (exact). Ticks 280 avg = 0.451 m nominal. Ratio real/ticks 1.02 here vs 1.076 in the 14:26 run (49.5 cm for 286 ticks): 2 % fewer ticks but 7 % less distance. Either slip on the floor, a different start/stop contribution of the caster swing, or a measurement difference. Two runs disagree; step 5 needs repeated runs.
 - Decision (Honza): KB back to 0.15, step 4 deferred, go to step 5. Source reverted; the build is byte-identical to `firmware-steerhold-2026-12-05.hex` (md5 62e20761...). **The Arduino still runs KB 0.05** until the next flash (needs the bench).
+
+### 2026-12-06 Step 5: wheel coefficient calibration (sideways runs, floor)
+
+Firmware on the Arduino still has DRIVE_KB 0.05 (main = 0.15 not flashed yet).
+Runs at 0.1 m/s through motor_test.py, ticks from caster_watch.py (raw ticks, 621.2 ticks/m nominal).
+Implied coef = measured distance / (ticks / 621.2).
+
+| run | dir | time | steer phase | ticks FL/FR/R | measured | implied coef FL/FR/R | notes |
+|---|---|---|---|---|---|---|---|
+| r1 | right | 5 s | yes (casters started forward, ~1.5 s) | 213/214/219 | 38 cm (user) | 1.108/1.103/1.078 | no visible rotation, straight right, no hum after stop; end angles FL 88.7 FR 89.3 R 90.1 deg |
+| l1 | left | 5 s | no (casters already sideways) | 287/292/296 | 48 cm (38 back + 10 past start, user) | 1.039/1.021/1.007 | no visible rotation, no hum; 4.7 s of wheel motion |
+
+Observation: runs that include the caster steering phase (49.5 cm run of 2026-12-05, r1) imply coef ~1.07-1.10,
+runs without it (46 cm run of 2026-12-05 if casters were already sideways, l1) imply ~1.01-1.04. The extra ~3-4 cm
+per steering phase is suspicious. User: casters roll on inline-skate wheels (rounded profile), so a sideways shove
+during steering is unlikely. Open hypothesis: caster trail (offset between swivel axis and contact point) makes all
+three wheels roll while they swivel together, moving the base; ticks counted during steering are ~0.
+User can clear 1 m on each side -> next runs longer (~8 s) without steering, repeated left/right.
+User: casters have no trail (swivel axis over the contact point), and they did not steer on the l1 run back. Trail hypothesis dropped.
+
+| r2 | right | 8 s | no | 480/480/490 | front edge 80.0 cm, rear wheel 82.5 cm (user) | FL/FR 1.035, R 1.046 | yaw ~ 2.5/39.6 cm -> ~3.6 deg (rear ran further); centroid ~80.8 cm |
+| l2 | left | 8 s | no | 475/473/483 | front edge 78 cm, rear 79 cm (user) | 1.020/1.024/1.016 | back at the start within 1-2 cm (front 1 cm right, rear 2 cm right); no hum |
+
+Analysis (r2, l2):
+- Firmware commands setpoint = v * 621.2 / drive_coef, so the commanded tick ratio FL:FR:R = 1 : 0.957 : 1.026
+  (coefs 1.022/1.068/0.996). Measured on the floor: FR = FL within 0.5 %, R = FL * ~1.02.
+- Cumulative FR - 0.957*FL grows steadily to ~19 ticks = DEBT_MAX (3 cm = 18.6 ticks) and then stays clamped:
+  FR runs ahead of its setpoint all the time. On the floor the wheels are coupled through the chassis, so FR is
+  dragged along by the others; its regulator brakes (fights) and the clamp forgets the excess.
+  => On the floor ticks measure the real contact-point travel, not the command. This explains "FR gets the same
+  ticks as FL despite its coefficient" (2026-12-05).
+- Real distance per tick is the same for all three wheels within ~1 %: r2+l2 averaged FL 1.028, FR 1.030, R 1.031.
+  The unloaded coefficients 1.022/1.068/0.996 are not valid on the floor. The R/FL command ratio 1.026 explains the
+  yaw: the rear runs ahead (r2 rear +2.5 cm right, l2 rear +1 cm left -> yaw reverses with direction).
+- Bridge odometry coefs 1.028/1.028/1.15: R 1.15 is wrong by ~11 %.
+- Wheels fighting each other (FR braking while dragged) is a candidate cause of the floor speed wave (step 4).
+Proposal: firmware drive_coef = 1.03 for all three (or 1.028/1.030/1.031), bridge odometry coefs the same,
+then verify with r/l runs (expect no yaw, distance within ~1 cm) and a forward run.
+
+2026-12-06 flash: bobik_arduino branch floor-coefs (from main f6d08f6, DRIVE_KB 0.15): drive_coef 1.03 for all
+three wheels. Hex backup ~/backups/bobik/arduino/firmware-floorcoefs-2026-12-06.hex, 27524 bytes, verified.
+bobik_bridge REAL_WORLD_COEF_A/B/C = 1.03 (was 1.028/1.028/1.15), edited in the working tree only, not built or
+deployed; the repo already had unrelated uncommitted changes (CMakeLists.txt, package.xml, tf2 .hpp includes).
