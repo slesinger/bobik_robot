@@ -20,12 +20,12 @@ Sections 1–5 are the long-term target. The work in progress is getting the **l
 | `bobik_arduino` | `main` `f6d08f6`: regulator + steering hold, pushed. **Flashed firmware differs: it still has `DRIVE_KB` 0.05 from the A/B test**; flash `main` (= `firmware-steerhold-2026-12-05.hex`) at the next bench session |
 | `bobik_robot` | `main`, bring-up scripts and notes, pushed |
 | `bobik_driver` | `main` = `origin/main` `844438e`, the same commit as the source on the Jetson (`/home/ubuntu/bobik_driver`), Arduino at 19200 baud. Old local changes (chrony notes in README) discarded, copy in `~/backups/bobik/bobik_driver-discarded-2026-12-05/` |
-| `bobik_bridge` | `master` `222a44e`, untouched |
+| `bobik_bridge` | `master` `222a44e` + **uncommitted port to ROS 2 Lyrical** (CMake targets, protocol header from `bobik_arduino`, tf2 `.hpp`); builds, not run yet |
 
 - **Jetson:** `ssh ubuntu@192.168.1.21` (key, passwordless sudo), WiFi only. Upstart job `bobik` (`sudo stop|start bobik`). `/etc/sysctl.d/60-bobik-console.conf` sets `kernel.printk = 3 4 1 7` (added 2026-12-05, persists). Test scripts are copied to its home directory.
 - **Jetson WiFi:** locked to AP BSSID `40:B0:76:34:7C:BC` (profiles `119051` and `119051 1`) to stop background scans that stalled the command stream for ~3 s (2026-12-05). AP 5 GHz fixed on channel 36 (no DFS). Backup `/root/nm-backup-2026-12-05/`; for risky network changes use `scripts/jetson/nm_revert_guard.sh`. `power_save off` is set only until reboot.
 - **Arduino mode:** `development` (lidar stopped, stored in EEPROM). Before mapping or navigation run `python set_mode.py ops` on the Jetson.
-- **Workstation:** 192.168.1.2.
+- **Workstation:** 192.168.1.2. **ROS 2 Lyrical runs only in Docker containers** (added 2026-12-05): `bobik_robot/docker/ros.sh`, workspace `~/projects/bobik/ros_ws`. See [workstation-ros.md](workstation-ros.md); uncommitted URDF mesh-path fix in `bobik_robot`.
 
 ### 0.2 Next steps, in the order agreed with Honza
 
@@ -34,6 +34,8 @@ Sections 1–5 are the long-term target. The work in progress is getting the **l
 3. ~~Rotation in place and sideways on the floor~~ done 2026-12-05.
 4. **Smooth the speed regulator** - deferred by Honza. `DRIVE_KB` is not the cause (A/B on the floor). `scripts/sim/regulator_sim2.py` reproduces the in-air stick-slip but not the floor wave. Next candidates: `DRIVE_KI`, mechanics. Worth making the gains settable at run time through the driver first (each firmware try needs the bench).
 5. **Current: longer floor drives** to calibrate the wheel coefficients, mainly the rear one (firmware 0.996 from no-load counting, `bobik_bridge` uses 1.15 in odometry).
+
+Prepared 2026-12-05 without the robot: containerized ROS 2 Lyrical, `bobik_bridge` ported and built ([workstation-ros.md](workstation-ros.md)); first test with the robot: `ros.sh up bridge`.
 
 Later: `bobik_bridge` / teleop / Nav2 path (the bridge sends one command per `Twist`, so the publisher must repeat faster than every 125 ms), section 6.
 

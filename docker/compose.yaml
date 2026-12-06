@@ -1,0 +1,89 @@
+# Bobik workstation ROS 2 stack. Use through docker/ros.sh (it sets the variables below).
+#
+# All services run from one image and share the host network and IPC namespace,
+# so DDS discovery and shared-memory transport work between the containers, and
+# the ZeroMQ UDP link to the Jetson (192.168.1.21:7654, local port 7655) works
+# exactly as on a host install.
+#
+# The project directory is mounted at the same path as on the host
+# (/home/honza/projects/bobik), so absolute paths in old files keep working.
+
+name: bobik
+
+x-ros: &ros
+  image: bobik-ros:${ROS_DISTRO:-lyrical}
+  build:
+    context: .
+    args:
+      ROS_DISTRO: ${ROS_DISTRO:-lyrical}
+      USERNAME: ${BOBIK_USER:-honza}
+      USER_UID: ${BOBIK_UID:-1000}
+      USER_GID: ${BOBIK_GID:-1000}
+  network_mode: host
+  ipc: host
+  init: true
+  environment:
+    BOBIK_ROOT: ${BOBIK_ROOT:?run through docker/ros.sh}
+    BOBIK_WS: ${BOBIK_WS:?run through docker/ros.sh}
+    ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
+    # The Jetson runs no ROS, so DDS traffic stays on this machine.
+    ROS_AUTOMATIC_DISCOVERY_RANGE: ${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}
+    RMW_IMPLEMENTATION: ${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
+    ROS_LOG_DIR: ${BOBIK_WS}/log/ros
+    HISTFILE: ${BOBIK_WS}/.bash_history
+    DISPLAY: ${DISPLAY:-:0}
+    XAUTHORITY: /tmp/.Xauthority
+  volumes:
+    - ${BOBIK_ROOT}:${BOBIK_ROOT}
+    - /tmp/.X11-unix:/tmp/.X11-unix:ro
+    - ${XAUTHORITY:-/dev/null}:/tmp/.Xauthority:ro
+    - ${BOBIK_WS}/.rviz2:/home/${BOBIK_USER:-honza}/.rviz2
+  devices:
+    - /dev/dri:/dev/dri
+  group_add:
+    - "${VIDEO_GID:-44}"
+    - "${RENDER_GID:-110}"
+  working_dir: ${BOBIK_WS}
+
+services:
+  # Interactive shell: build (cb), ros2 CLI, ad-hoc nodes. `ros.sh shell`
+  dev:
+    <<: *ros
+    profiles: [tools]
+    stdin_open: true
+    tty: true
+    command: bash
+
+  # RViz with the Bobik config. `ros.sh rviz`
+  rviz:
+    <<: *ros
+    profiles: [tools]
+    command: >
+      bash -c 'cfg=$$BOBIK_ROOT/bobik_robot/rviz/rviz_basic_settings.rviz;
+      exec ros2 run rviz2 rviz2 -d "$$cfg"'
+
+  # ZeroMQ <-> ROS bridge to bobik_driver on the Jetson. Sends /cmd_vel to the robot!
+  bridge:
+    <<: *ros
+    profiles: [robot]
+    restart: "no"
+    command: ros2 run bobik_bridge bobik_bridge
+
+  # Robot model: robot_state_publisher from the URDF.
+  description:
+    <<: *ros
+    profiles: [robot, sim]
+    restart: "no"
+    command: >
+      bash -c 'exec ros2 run robot_state_publisher robot_state_publisher
+      --ros-args -p robot_description:="$$(xacro $$BOBIK_ROOT/bobik_robot/urdf/bobik_robot.urdf.xacro)"'
+
+  # rosbridge websocket for the phone UI (bobik_web), TLS with the bobik_web certificate.
+  rosbridge:
+    <<: *ros
+    profiles: [robot]
+    restart: "no"
+    command: >
+      bash -c 'exec ros2 launch rosbridge_server rosbridge_websocket_launch.xml
+      ssl:=true certfile:=$$BOBIK_ROOT/bobik_web/cert/server.crt
+      keyfile:=$$BOBIK_ROOT/bobik_web/cert/server.key'

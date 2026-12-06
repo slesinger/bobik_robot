@@ -169,13 +169,13 @@
     <visual>
       <origin rpy="0 0 0" xyz="0 0 0"/>
       <geometry>
-        <mesh filename="file:///home/honza/ros2_foxy/src/bobik_robot/meshes/base_link.dae"/>
+        <mesh filename="package://bobik_robot/meshes/base_link.dae"/>
       </geometry>
     </visual>
     <collision>
       <origin rpy="0 0 0" xyz="0 0 0"/>
       <geometry>
-        <mesh filename="file:///home/honza/ros2_foxy/src/bobik_robot/meshes/base_link_collision.dae"/>
+        <mesh filename="package://bobik_robot/meshes/base_link_collision.dae"/>
       </geometry>
     </collision>
     <inertial>

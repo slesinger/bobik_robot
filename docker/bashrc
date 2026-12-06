@@ -1,0 +1,16 @@
+# Bobik container shell setup (sourced from /etc/bash.bashrc).
+[ -f "/opt/ros/${ROS_DISTRO}/setup.bash" ] && source "/opt/ros/${ROS_DISTRO}/setup.bash"
+if [ -n "${BOBIK_WS}" ] && [ -f "${BOBIK_WS}/install/setup.bash" ]; then
+    source "${BOBIK_WS}/install/setup.bash"
+fi
+[ -f /usr/share/colcon_argcomplete/hook/colcon-argcomplete.bash ] && \
+    source /usr/share/colcon_argcomplete/hook/colcon-argcomplete.bash
+
+# cb [colcon args]: build the Bobik workspace and re-source it.
+cb() {
+    (cd "${BOBIK_WS}" && colcon build --symlink-install "$@") && \
+        source "${BOBIK_WS}/install/setup.bash"
+}
+alias rtl='ros2 topic list'
+alias rte='ros2 topic echo'
+PS1='\[\e[1;35m\][ros:${ROS_DISTRO}]\[\e[0m\] \u@\h:\w\$ '
