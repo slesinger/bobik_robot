@@ -4,7 +4,7 @@
 > Inputs: [hardware/](hardware/mechanical.md), [software-legacy.md](software-legacy.md) and [project-goals.md](project-goals.md).
 > Prices are rough estimates (CZK, late 2026) and must be checked before buying.
 
-## 0. Current state and next steps – start here (2026-12-05)
+## 0. Current state and next steps – start here (2026-12-06)
 
 Sections 1–5 are the long-term target. The work in progress is getting the **legacy stack** driving well; this section is the handover for it. Details and measurements are in [phase0-log.md](phase0-log.md), the follow-ups in section 6.
 
@@ -13,14 +13,18 @@ Sections 1–5 are the long-term target. The work in progress is getting the **l
 - The robot drives through the full path workstation -> UDP -> `bobik_driver` -> Arduino: forward, sideways and rotation in place, in the air and on the floor (2026-12-05). Stream-cut stop and stall fault verified through the driver.
 - Floor results: rotation 0.3 rad/s about 50 deg (ticks 48 deg); sideways 0.1 m/s 6 s: 49.5 cm and 46 cm in two runs (ticks 46 / 45 cm), straight, no rotation.
 - Caster steering hold (no humming after a stop) in firmware, verified on the floor.
-- Speed still waves on the floor (all wheels together, period about 1.8 s, 1.5..5 ticks/frame around 3). `DRIVE_KB` was tested and is not the cause; step 4 deferred.
+- Speed still waves on the floor (all wheels together, period about 1.8-2 s). With `DRIVE_KB` 0.15 + coefs 1.03 it does not decay at all (2026-12-06); with KB 0.05 + old coefs it decayed after ~4.5 s. Not yet separated which change matters. Honza: acceptable for now; step 4 deferred.
+- **Wheel coefficients (2026-12-06):** on the floor the wheels are coupled through the chassis, the unloaded per-wheel coefs made them fight (FR dragged with its debt clamped, rear overdriving -> yaw). Now 1.03 for all three in firmware and `bobik_bridge`; sideways runs give 1.03-1.06, one forward run 1.14 (42 cm vs 38 by ticks): forward vs sideways still open.
+- **Power (2026-12-07, open):** the robot switched off hard at rest on battery (15.43 V at the BMS output, Jetson log shows power removed from outside); starting needed a ~3 s button hold. Battery does not charge: XL4016 CC/CV charger LED blue instead of red. Next: measure across the charge switch (off/on) and at the T-Dean while charging (phase0-log 2026-12-07). Until solved prefer the adapter.
+- **Corridor runs (2026-12-07):** forward 4.43 m and back to within 0 cm / 1.2 cm, forward coef ~1.01 (sideways 1.03-1.06 from short runs, to be re-measured in the corridor, yaw and lateral by lidar wall fit - script not written yet). FL travels ~0.5 % more than FR per tick (3 deg yaw over 4.4 m, reverses on the way back).
+- **Lidar guard without ROS:** `scripts/drive_guard.py dist_m dir_deg [speed] [stop_m] [csv]` drives straight and stops before obstacles (tested: stopped 33 cm before a bin); `scripts/lidar_watch.py` shows sectors. Lidar index 0 = forward, counter-clockwise.
 
 | Repository | State |
 |---|---|
-| `bobik_arduino` | `main` `f6d08f6`: regulator + steering hold, pushed. **Flashed firmware differs: it still has `DRIVE_KB` 0.05 from the A/B test**; flash `main` (= `firmware-steerhold-2026-12-05.hex`) at the next bench session |
-| `bobik_robot` | `main`, bring-up scripts and notes, pushed |
+| `bobik_arduino` | branch `floor-coefs` `8aabe73` (main `f6d08f6` + drive_coef 1.03 x3, KB 0.15) = **flashed** (`firmware-floorcoefs-2026-12-06.hex`); committed, not merged or pushed |
+| `bobik_robot` | branch `floor-calibration` (`989bee5` Docker/URDF, `66125a8` log) + uncommitted: `scripts/lidar_watch.py`, `scripts/drive_guard.py`, today's log/plan edits; not merged or pushed |
 | `bobik_driver` | `main` = `origin/main` `844438e`, the same commit as the source on the Jetson (`/home/ubuntu/bobik_driver`), Arduino at 19200 baud. Old local changes (chrony notes in README) discarded, copy in `~/backups/bobik/bobik_driver-discarded-2026-12-05/` |
-| `bobik_bridge` | `master` `222a44e` + **uncommitted port to ROS 2 Lyrical** (CMake targets, protocol header from `bobik_arduino`, tf2 `.hpp`); builds, not run yet |
+| `bobik_bridge` | branch `lyrical-port`: `1e25fd2` port to ROS 2 Lyrical, `5e529bc` odometry coefs 1.03 x3; builds (`ros.sh build --packages-select bobik_bridge`), not run yet; not merged or pushed |
 
 - **Jetson:** `ssh ubuntu@192.168.1.21` (key, passwordless sudo), WiFi only. Upstart job `bobik` (`sudo stop|start bobik`). `/etc/sysctl.d/60-bobik-console.conf` sets `kernel.printk = 3 4 1 7` (added 2026-12-05, persists). Test scripts are copied to its home directory.
 - **Jetson WiFi:** locked to AP BSSID `40:B0:76:34:7C:BC` (profiles `119051` and `119051 1`) to stop background scans that stalled the command stream for ~3 s (2026-12-05). AP 5 GHz fixed on channel 36 (no DFS). Backup `/root/nm-backup-2026-12-05/`; for risky network changes use `scripts/jetson/nm_revert_guard.sh`. `power_save off` is set only until reboot.
@@ -33,7 +37,7 @@ Sections 1–5 are the long-term target. The work in progress is getting the **l
 2. ~~Drive from the workstation through `bobik_driver`~~ done 2026-12-05 (`scripts/motor_test.py [x] [s] [host] [y] [rot] [nozero]`, record with `scripts/caster_watch.py [s] [csv]`).
 3. ~~Rotation in place and sideways on the floor~~ done 2026-12-05.
 4. **Smooth the speed regulator** - deferred by Honza. `DRIVE_KB` is not the cause (A/B on the floor). `scripts/sim/regulator_sim2.py` reproduces the in-air stick-slip but not the floor wave. Next candidates: `DRIVE_KI`, mechanics. Worth making the gains settable at run time through the driver first (each firmware try needs the bench).
-5. **Current: longer floor drives** to calibrate the wheel coefficients, mainly the rear one (firmware 0.996 from no-load counting, `bobik_bridge` uses 1.15 in odometry).
+5. **Current: wheel coefficient calibration.** Done: coefs 1.03 x3 (sideways runs). Next on the larger ground floor with `drive_guard.py` (planks 180 x 15 cm as the scale): Honza marks the start (front edge and rear wheel), long runs forward/back and sideways, measure distance and lateral offset at front and rear. Decide forward vs sideways coef; then maybe KB 0.05 vs 0.15 with the new coefs for the wave. Turning in place with the guard is not implemented. Lidar needs `set_mode.py ops` (robot left in `dev`, Jetson shut down 2026-12-06).
 
 Prepared 2026-12-05 without the robot: containerized ROS 2 Lyrical, `bobik_bridge` ported and built ([workstation-ros.md](workstation-ros.md)); first test with the robot: `ros.sh up bridge`.
 
@@ -42,7 +46,7 @@ Later: `bobik_bridge` / teleop / Nav2 path (the bridge sends one command per `Tw
 ### 0.3 Rules for working with the robot
 
 - Honza writes Czech; answer in Czech. Docs in `docs-ai/` stay in English; record every answer, measurement and estimate.
-- **Ask before the motors run.** Tell Honza whether the wheels must be in the air or on the floor, wait until they say the motors are on; for floor drives they stand at the red switch and say "jed". Nothing detects obstacles.
+- **Ask before the motors run.** Tell Honza whether the wheels must be in the air or on the floor, wait until they say the motors are on; for floor drives they stand at the red switch and say "jed". Only `drive_guard.py` watches the lidar (plane ~23 cm above the floor: low objects are invisible).
 - Tell Honza to switch the motors off before connecting or flashing the Arduino by USB.
 - **Command stream rule (must not change):** the robot drives only while commands keep coming and stops after 2 missed ones (125 ms).
 - Read-only first; ask before changing anything on the Jetson. Shell work on the robot visible in tmux session `bobik` where practical (`TERM=xterm ssh ...`).

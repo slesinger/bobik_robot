@@ -574,3 +574,206 @@ then verify with r/l runs (expect no yaw, distance within ~1 cm) and a forward r
 three wheels. Hex backup ~/backups/bobik/arduino/firmware-floorcoefs-2026-12-06.hex, 27524 bytes, verified.
 bobik_bridge REAL_WORLD_COEF_A/B/C = 1.03 (was 1.028/1.028/1.15), edited in the working tree only, not built or
 deployed; the repo already had unrelated uncommitted changes (CMakeLists.txt, package.xml, tf2 .hpp includes).
+
+Verification with drive_coef 1.03 x3 (floor-coefs firmware):
+
+| run | dir | time | steer phase | ticks FL/FR/R | predicted (x1.03) | measured | notes |
+|---|---|---|---|---|---|---|---|
+| r3 | right | 8 s | yes (~1.5 s, 6.5 s driving) | 389/395/396 | 64.5/65.5/65.7 cm | front 66 cm, rear 65 cm (user, +-1 cm) | yaw within measurement (< ~1.5 deg), no hum |
+
+Speed wave, per-frame tick sums (FL+FR+R, setpoint ~9/frame):
+- r2 (KB 0.05, coefs 1.022/1.068/0.996): two big waves after the start (period ~1.8-2 s, 1..17), then decays and
+  stays steady at 8-11 from ~4.5 s on. Per-wheel frame sd after frame 30: 0.76-0.80 (l2: 0.64-0.66).
+- r3 (KB 0.15, coefs 1.03 x3): sustained wave with the same period, no decay (3..17 through the whole run);
+  sd 1.34-1.39, a few zero frames.
+Two variables changed at once (KB and coefs). The 2026-12-05 KB A/B compared short runs that never got past the
+start transient, so it could not see the decay. Next: same coefs with KB 0.05 to separate the two.
+| l3 | left | 8 s | no | 476/477/479 | 78.9/79.1/79.4 cm | user: ended 2.5 cm right of the r3 start (front and rear) -> 63.5 cm?? | sustained speed wave again; CONTRADICTS ticks by ~15 cm, asked the user to re-check the reference |
+
+User 2026-12-06: the speed wave is acceptable for now unless it hurts later precision-dependent work. Proposes
+calibration on a larger area (whole ground floor, floating wooden floor, planks 180 x 15 cm, no thresholds) once
+the robot respects the lidar so it cannot crash.
+l3 correction (user): they misread by one plank; the robot ended 15.5 cm LEFT of the r3 start (18 - 2.5 cm, as they
+put it). -> left 66 + 15.5 = 81.5 cm vs ticks 78.9-79.4 (x1.03): implied coef ~1.064. r3 + l3 together: 147.5 cm
+measured vs 144 predicted -> coef ~1.055. r2 + l2 gave ~1.028. Spread 2-3 %, measurement-limited in the small room;
+next: longer runs on the whole ground floor with a lidar guard (no ROS).
+
+### 2026-12-06 Lidar guard preparation (no ROS)
+User agreed: next calibration runs on the whole ground floor, without ROS, with a lidar guard; if the robot is about
+to crash they cut the motors and tell me.
+- `set_mode.py ops` on the Jetson (Arduino EEPROM mode -> ops, bobik restarted): lidar spins.
+- New `scripts/lidar_watch.py` (read-only, UDP :7655, LaserScan_t = int32 sec, uint32 nsec, uint32 time_increment,
+  uint16[360] mm). 3 scans/0.3 s, about 280/360 valid values. Sector 210-240 deg is all zero (invalid) in the
+  first scan: probably the robot's own structure; to be checked.
+- Lidar orientation (which index = robot forward, rotation sense) unknown: URDF lidar_joint xyz 0.12 0.13 0.2325,
+  rpy 0 0 0, but XV-11 angles may run clockwise. Checking with objects placed by the user.
+- Orientation check (user: bin 29 cm diameter 20 cm in front of the lidar, flat box 35 cm to its left):
+  bin at 347..22 deg, closest 244 mm; box at 72..114 deg, closest 394 mm at 92 deg. => index 0 = robot forward,
+  counter-clockwise (90 = left), as in the URDF. Ranges are ~44 mm larger than the user's distances from the
+  lidar housing (measured from the rotation axis).
+- New `scripts/drive_guard.py dist_m dir_deg [speed] [stop_m] [csv]`: straight drive with odometry distance
+  (mean |ticks| x 1.03 / 621.2), stops on >= 2 lidar points in the corridor ahead (footprint circle R 0.32 m +
+  5 cm side margin, stop_m ahead of the circle), on no scan for 0.8 s, time cap, Ctrl+C; refuses to start without
+  a scan or with an obstacle. Dry test on a live scan: 0 deg -> 37 points (bin), 90 deg -> 61 (box + bin edge),
+  -90 and 180 deg -> 0 (no false hits from the robot's own structure there).
+- Guard live test (bin ~80 cm ahead, measured by the user from the lidar housing; robot front is ~4 cm ahead of the
+  lidar): stopped by OBSTACLE after 7.0 s, ticks 225/232/232 -> odometry 37.3/38.5/38.5 cm; user: travelled 42 cm,
+  33 cm left between the front and the bin. Implied FORWARD coef ~1.13-1.14 (single run, +-2 cm -> 1.09-1.19),
+  versus 1.03-1.06 sideways; to be checked on long runs. Stop gap 33 cm vs ~37-41 cm expected (scan age up to 0.3 s,
+  coast); acceptable as a safety margin.
+- First runs on the larger floor (user did not mark the starts, so no distance check):
+  forward up to 4 m: stopped by OBSTACLE after 18.9 s, ticks 1027/1020/1022 -> 170.3/169.1/169.5 cm (x1.03);
+  then left up to 3 m: stopped by OBSTACLE after 14.3 s (incl. ~1.5 s steering), ticks 680/687/684 ->
+  112.7/113.9/113.4 cm. Guard worked both times. Turning in place with the guard is not implemented yet.
+- End of session: `set_mode.py dev` (lidar off), Jetson shut down (`shutdown -h now`, ping down after 20 s).
+
+### 2026-12-07 Plan: door and corridor runs
+Honza: the study (where all floor tests ran, ~1 m free) has a 90 cm door to a fairly long corridor 120 cm wide.
+The robot must be able to pass the door. Longer calibration runs (up to 5 m) will be in the corridor; the lidar
+must watch for drift so the robot does not hit anything. Robot width 60 cm (Honza); safety margin 10 cm should be
+enough to stop, and should allow both the door and the corridor.
+Geometry from the repo: base_link.dae bounding box x -0.320..+0.199, y -0.278..+0.278 (55.6 cm wide, 52 cm long),
+z up to 1.15 m; casters at (0.134, +-0.23), (-0.270, 0), caster link radius ~0.055. Current guard uses a circle
+R 0.32 + 5 cm side margin = 74 cm corridor, front stop 25 cm beyond the circle.
+
+### 2026-12-07 Door and corridor runs (drive_guard.py with triangle footprint)
+- drive_guard.py: footprint = equilateral triangle side 0.60 (front side x +0.20, rear vertex x -0.32), points
+  inside ignored (robot itself), stop when >= 2 points are or would be (within stop_m of travel, 2 cm steps)
+  closer than 0.03 caster + 0.05 side margin = 8 cm. Synthetic door test: 5 cm off centre passes, 8 cm stops.
+- Door run 1: motors were off (casters did not even steer for 72 s); guard stopped when Honza came close.
+- Door run 2 (0.05 m/s): 506/505/506 ticks (83.9 cm), stopped ~25 cm before the door: opening seen from
+  +0.54 to -0.35 m (centre 9.5 cm left). Honza measured 22 cm left / 10 cm right clearance (6 cm off centre).
+  Short sideways moves need a shorter look-ahead (stop_m 0.25 refused with the wall 23 cm away; 0.10 worked).
+- Shift left 0.06 m (39/40/38 ticks), then forward 1.5 m through the door: distance reached, no stop.
+  Corridor ~120 cm, the robot ~10 cm right of its centre; narrowing ~1.6 m further (Honza: ~100 cm, former door to
+  the dining room, not aligned with the corridor axis).
+- Honza: at 0.05 m/s the speed wave looks like stop-and-go (sum per frame drops to ~0).
+- Corridor run f1 (start marked in the study, aligned with the door axis; laser pointer mounted on the robot
+  centre): 5 m at 0.1 m/s, guard stop after 47.0 s before the narrowing (right corner 28 cm from it, it is offset
+  to the left). Ticks 2730/2729/2727 -> 452.5 cm (x1.03). Measured 443 cm, 14.5 cm right of the door axis,
+  yaw ~3 deg right (estimate). => forward coef 443 / (2729 / 621.2) = 1.008.
+- Corridor run b1: back 4.5 m (dir 180) at 0.1 m/s, distance reached after 46.9 s, no guard stop.
+  Ticks 2722/2722/2721 (451.3 cm x1.03). Honza: front edge exactly on the start mark (0 cm), centre of the front
+  side 1.2 cm right of the door axis, laser points where it did before the start (yaw back to the original).
+  => back coef 443 / (2722 / 621.2) = 1.011; forward/back coef ~1.01 for all wheels (vs 1.03-1.06 from the short
+  sideways runs in the study, +-2-3 % measurement error there).
+  Drift is systematic and reverses with the direction: ~3 deg right yaw and 14.5 cm right offset after 4.43 m
+  forward, both undone on the way back. Forward yaw right = FL travels more than FR for equal ticks:
+  0.052 rad x 0.46 m track = 2.4 cm over 443 cm -> FL/FR real distance per tick differ by ~0.5 %
+  (lateral check: 4.43 m x 0.052 / 2 = 11.6 cm vs 14.5 measured, consistent).
+- Sideways long-run measurement: Honza rejects a laser along the front edge (not feasible) and plank seams (18 cm
+  short boards, staggered rows, no reference). Decision: measure yaw and lateral position with the lidar (line fit
+  to the corridor walls); walls always run parallel to the seams = the original forward axis; door and corridor
+  widths vary. Honza measures the distance from the start mark.
+
+### 2026-12-07 Power failure
+Honza: at 15.43 V at rest the robot switched off hard and cannot be switched on. Charging LED: normally red while
+charging, now blue when it should charge (2026-11-23 notes: blue = adapter present, red = after the manual charge
+switch, presumably charging; the charge path also goes through an Arduino-controlled relay).
+Honza's explanation of the power hold: a short press of the red button charges a capacitor in The Thing that
+simulates the button press for ~2 s; that is enough for the Jetson to start and put voltage on the green front-panel
+pin (normally the power LED), which then holds The Thing on. Shutdown = `sudo poweroff` on the Jetson -> the pin
+drops -> The Thing, Arduino and everything switch off. Today the button had to be held ~3 s to start.
+Running from the adapter the voltage display shows 16.8-17 V; adapter unplugged while running (battery only):
+15.3 V. Charging LED stays blue (not charging), the wire from the charge switch goes into that module; Honza will
+send photos to identify the module.
+Jetson logs (read-only): previous boot ended abruptly (`last`: crash, no shutdown messages, last syslog line
+18:39:30 group rekey), new boot "last reset is due to power on reset"; no thermal, panic or watchdog messages.
+=> power was removed from outside; the Jetson did not shut down by itself (no RTC, timestamps before ntpdate are 1970).
+Photos of the charge path (2026-12-07, hard to reach): a large DC-DC step-down module with two black heatsinks,
+a toroid inductor, 470 uF capacitors and blue trim pots, blue LED lit - most likely the "DC Amper converter
+300W" of the schema, an XL4016-class 300 W / 20 A buck converter with constant voltage + constant current
+(CV/CC) as the charger; on these modules red = charging (current above the threshold), blue = no/low current
+("full"). Next to it a Keyes SRly single-relay board with a wire labelled OUT (probably the charge relay).
+Blue now = no charge current: the path to the pack is open (charge switch, relay, wire, fuse) or the BMS refuses
+charge, or the CV setpoint is below the pack voltage. Not verified; measurements requested.
+Charger module confirmed by Honza: XL4016 "DC/CC adjustable 0.2-9 A 300 W step-down, 5-40 V in, 1.2-35 V out",
+two trim pots (left one labelled I [A]). Terminals OUT+, OUT-, IN-, IN+ (IN towards the robot edge).
+OUT- -> manual charge switch -> T-Dean; OUT+ -> T-Dean directly. IN+ red wire through a TO-220 three-leg part on
+an aluminium plate (marking not readable in the photo; likely a dual Schottky diode or a MOSFET), IN- direct;
+origin of the IN wires not yet traced.
+Hypothesis (not verified): input headroom. Adapter ~17 V (display 16.8-17 V) minus the TO-220 drop leaves
+~16.2-16.5 V at IN; a buck converter needs ~1-2 V headroom, so OUT tops out at ~15-15.5 V = the pack's 15.43 V ->
+almost no current -> blue LED. Would also explain why charging worked from 13.6 V on 2026-11-23. Fix candidates:
+a higher-voltage adapter (19-24 V, within the other converters' range) or a different charger. Waiting for IN/OUT
+measurements (switch off/on) and the part marking.
+Honza rejects the headroom hypothesis: after the first charge from 13.6 V the pack reached ~16.8 V with this setup
+(designed by a friend who knows electronics well); he wants full charges, not 70 %. Hypothesis dropped.
+TO-220 part marking "D83-004", symbol two diodes joined at the cathodes: Fuji ESAD83-004, dual Schottky,
+common cathode, 40 V, ~30 A (from memory, not checked against a datasheet) - an OR/backfeed diode in IN+.
+IN/OUT terminals are hard to reach with the multimeter.
+End of 2026-12-07: Honza shut down with `sudo poweroff`; Jetson and the whole robot switched off correctly. After
+that the XL4016 charger LED stays blue while the adapter is plugged in and fades slowly after unplugging it =>
+the charger input is fed from the adapter independently of The Thing / the power hold (input capacitors discharge
+slowly; no sign of back-feed from the pack, charge switch state at that moment not noted).
+Open for next time: measurements across the charge switch (off/on) and at the T-Dean while charging; the hard
+power-off at rest (power removed from outside, cause unknown, start needed a ~3 s button hold).
+
+### 2026-12-08 charger measurements (robot fully off overnight, Jetson off)
+- Pack open-circuit at the T-Dean (disconnected): 15.03 V (yesterday after the hard power-off 15.43 V at the BMS
+  output, measured at rest -> -0.40 V overnight with everything off; cause unknown: relaxation, quiescent drain or
+  a weak cell).
+- Adapter unloaded, unplugged from the robot: 17.58 V.
+- Charger T-Dean side, disconnected from the pack, adapter in, charge switch ON: 17.37 V; switch OFF: 0.1 V.
+  => converter and switch work. 17.37 V = adapter 17.58 V minus ~0.2 V Schottky at no load, so the converter is
+  most likely in dropout (output follows the input); its CV setpoint is somewhere >= 17.37 V, not 16.8 V
+  (4.34 V/cell). End of charge then depends on the BMS overvoltage cut and on the adapter level, not on the CV pot.
+- T-Dean connected, measured between OUT+ and the charge switch (probably the pack-side terminal):
+  switch ON 16.08 V, switch OFF 15.80 V. ON: 16.08 V is well below the 17.37 V open-circuit value => the charger
+  is loaded, current flows into the pack (a BMS blocking charge would leave ~17.4 V). OFF: 15.80 V vs 15.03 V at
+  rest => pack voltage raised by the preceding charging (surface charge). Charging appears to work today.
+  LED colour during this not reported.
+- Pack has no balance lead and the BMS is sealed in the wrap with the cells: cell voltages cannot be measured.
+- LED during the 16.08 V measurement: blue. Charged ~30 min with blue LED while Honza traced the wires by hand;
+  then the LED suddenly turned red (charging at the current limit). Honza considers the BMS high quality.
+  Interpretation (not verified): an intermittent high-resistance contact in the charge path that moving the
+  wires closed. That would explain the low current (blue) and could also explain the hard power-off at rest
+  if the same contact is in the main supply path. Charging continues until the LED turns blue.
+- Later: LED red, then switched to blue by itself (almost no touching). Charge switch ON, charger output 17.11 V
+  (open-circuit earlier 17.37 V). No warm parts found during charging (converter heatsink not touched); the 230 V
+  adapter was lukewarm. Either the pack is near full and the current tapered below the LED threshold, or the BMS
+  cut charging (then ~open-circuit voltage). Pending: pack voltage alone (switch OFF, OUT+ to pack-side switch
+  terminal, after 5-10 min rest) to decide.
+- Robot on, adapter unplugged (battery only): voltage display 15.6 V under load => the pack charged only a little.
+  Robot off again.
+- Honza's hypothesis: the adapter connection. A 5.5/2.1 female barrel was added to the notebook adapter; an
+  AliExpress Y cable (1 female, 2 male, thinner wires) links it to the robot's female barrel socket. Supporting
+  numbers: the charger output fell from 17.37 V (no load) to 16.08 V while charging; the converter is in dropout,
+  so its output follows its input, i.e. ~1.3 V was lost upstream (adapter, cable, barrel contacts, Schottky).
+  A thin 24 AWG cable of ~1 m (~0.17 ohm both wires) plus barrel contacts would drop ~1 V at ~5 A; 5.5/2.1
+  barrels are typically rated 3-5 A. A notebook adapter current limit (hiccup when the charger draws more than
+  its rating) could also explain the red/blue switching. Proposed: read the adapter label, A/B test cable vs
+  direct-screwed wires (charger output under load + LED), feel the cable/barrels after 10 min of charging.
+- Photo of the pack connection (top plate edge): thick red/black pack leads go into a pair of large red bullet
+  connector housings (4 mm class); a thin red/black pair is joined into the same housings and ends in a small
+  yellow connector (looks like XT30, Honza calls it T-Dean), unplugged at the moment. A larger yellow XT60 sits
+  on the perfboard with thick leads. Measured: small yellow connector 15.6 V; big red connector first 17.1 V,
+  re-measured 15.6 V. They are the same node, so the 17.1 V reading was under different conditions (to confirm:
+  was charging on?). If the pack terminals read ~17.1 V (charger open-circuit level) while charging is on and the
+  pack rests at 15.6 V, no current enters the cells => the path inside the pack is open = BMS blocks charge.
+  Candidate causes at 3.9 V/cell average: one cell reaching the overvoltage limit (cell imbalance; would also fit
+  the hard power-off at "normal" pack voltage and the overnight drop) or the BMS charge overcurrent limit tripping
+  when the charger runs at its current limit (would fit red -> blue after a while). Not verified.
+- Confirmed: small yellow = XT30, and it is the charger connection (charger joined to the pack through it). Pack
+  terminals (big red bullet connector) with charging ON: 17.14 V; charging OFF: 15.7 V. ON reading = charger
+  open-circuit level (17.1-17.4 V) => practically no current enters the cells => BMS blocks charging (assuming the
+  LED was blue; a ~1.4 V rise from real current would need several amps and the LED would be red).
+  Cable/adapter hypothesis dropped. Next: pack label (capacity, max charge current, BMS limits), timing of
+  red -> blue after reconnecting, optionally a lab supply at 16.8 V / ~1 A to see whether the BMS accepts charge.
+- Pack has no label (custom build by a specialised company through an acquaintance). After reconnecting the XT30
+  with charging on the LED shows only blue (no red phase at all). Next: lab supply Yihua 3010D at 16.7 V with a
+  1 A current limit into the pack-side XT30 to see whether the BMS accepts any charge current.
+- Lab supply test (Yihua 3010D, CV 16.70 V, CC raised to 1.00 A into the pack-side XT30): 1 A flowed for a short
+  while (roughly the time to write a message, exact duration not noted), then current fell to 0 A, CV lit, 16.7 V.
+  (Supply note: with the current knobs at zero it stays in CC even unloaded; voltage can only be set after some
+  current limit is dialled in.)
+  => BMS accepts charge, then cuts it after a short time even at 1 A: not charge overcurrent. Most likely one cell
+  reaches the BMS overvoltage limit while the pack is at ~15.7 V (cell imbalance / weak cell: average of the rest
+  ~3.8 V). A weak low-capacity cell also explains the hard power-off at rest (it hits undervoltage first) and the
+  overnight drop. Not verifiable without cell access; the pack maker should check/balance it.
+- After disconnecting the lab supply: pack 15.7 V (no gain from the short 1 A phase). Re-connected at 16.7 V / 1 A
+  as a slow-balance attempt: still 0 A after ~5 min. Pack maker no longer operates in CZ; Honza may ask a friend
+  (Petr) with battery experience to open the pack: measure series-group voltages at the BMS balance taps (no need
+  to separate the spot-welded cells), inspect balance wires/welds, read the BMS model, balance the high/low group,
+  then a capacity/self-discharge check per group.
+- Slow-balance attempt ended: current never reappeared (0 A at 16.7 V CV); BMS does not release. Honza will ask Petr.
