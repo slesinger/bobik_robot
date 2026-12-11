@@ -16,7 +16,7 @@ This is the single list of what is still unknown. The questions are grouped by t
 ## Battery pack (active, pack opened 2026-12-11)
 
 See [hardware/battery-pack.md](hardware/battery-pack.md#diagnosis-now-that-the-pack-is-open).
-- Voltages of the four series groups (B0–B1, B1–B2, B2–B3, B3–B4) at rest, measured on the nickel strips. This decides the diagnosis.
+- ~~Voltages of the four series groups~~ answered 2026-12-11: 4.04 V each (see battery-pack.md). Next: the same four at the BMS sense connector.
 - The same four voltages at the BMS sense wires (a difference = broken sense wire or weld).
 - BMS model and limits (photo of the board under the black foam), and whether it balances.
 - Purpose of the thin yellow wire.

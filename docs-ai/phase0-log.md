@@ -785,3 +785,4 @@ power-off at rest (power removed from outside, cause unknown, start needed a ~3 
 - Wiring schematic, facts and the measurement/fix plan: [hardware/battery-pack.md](hardware/battery-pack.md).
 - Working hypothesis unchanged from 2026-12-08: one group hits the BMS overvoltage limit at ~15.7 V pack (~0.4 V
   imbalance) or a broken sense wire. Next: the four group voltages on the strips.
+- 2026-12-11 evening, Honza measured the group voltages on the strips at rest: B0–B1, B1–B2, B2–B3, B3–B4 all 4.04 V (16.16 V total). The groups are balanced, so the imbalance hypothesis is not supported. Next: the same measurement at the BMS sense connector, then a charge test at 16.7 V / 1 A.

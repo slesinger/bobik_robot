@@ -111,6 +111,13 @@ Fix if it is imbalance:
 - Afterwards watch whether the same group drifts again within days. If yes, that group has a bad cell (high self-discharge or lost capacity) and the cell, or the pack, should be replaced. A capacity test per group can confirm it.
 - Long term: a BMS with active balancing, or an external 4S balance lead (JST-XH 5 pin from B0..B4) so the groups can be checked with a cheap cell checker without opening the pack.
 
+## Measurement 2026-12-11 evening (pack open, strips at rest)
+
+- B0–B1 4.04 V, B1–B2 4.04 V, B2–B3 4.04 V, B3–B4 4.04 V. Sum 16.16 V (4.04 V per cell).
+- All four groups are equal, so the group imbalance hypothesis above is **not supported**. Earlier pack reading was 15.7 V, so the pack has risen since.
+- Each group is below 4.25 V, so the BMS overvoltage cut should not apply. If the BMS still blocks charge, suspect a sense wire or tap that reads wrong, a latched BMS fault, or the charge path inside the BMS.
+- Next: measure B0..B4 at the BMS sense connector (not the strips). A difference from the strips points to a broken sense wire or weld. Then charge from the lab supply at 16.7 V / 1 A on the XT30 and watch the current.
+
 ## Photos (2026-12-11, wrap removed)
 
 ![Label](battery-label-2026-12-11.jpg)
