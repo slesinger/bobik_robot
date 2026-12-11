@@ -10,6 +10,7 @@ This is the entry point to the AI-maintained documentation. Everything in `docs-
 | [phase0-log.md](phase0-log.md) | Chronological log of the Phase 0 bring-up: measurements, backups, tests, decisions |
 | [hardware/mechanical.md](hardware/mechanical.md) | Frame, caster modules, torso, dimensions, kinematic tree |
 | [hardware/electrical.md](hardware/electrical.md) | Power distribution, motor drivers, Arduino and Jetson pinouts, sensors |
+| [hardware/battery-pack.md](hardware/battery-pack.md) | Battery pack: Bech 4S5P Samsung 29E, wiring schematic, charge-stop diagnosis |
 | [hardware/parts-inventory.md](hardware/parts-inventory.md) | Parts in use and spare parts Honza already owns (reuse first) |
 | [hardware/planned-extensions.md](hardware/planned-extensions.md) | Arm, head and other designed-but-not-built parts |
 | [software-legacy.md](software-legacy.md) | How the 2023 software worked: protocol, control, odometry, known defects |

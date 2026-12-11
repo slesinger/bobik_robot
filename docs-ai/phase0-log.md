@@ -777,3 +777,11 @@ power-off at rest (power removed from outside, cause unknown, start needed a ~3 
   to separate the spot-welded cells), inspect balance wires/welds, read the BMS model, balance the high/low group,
   then a capacity/self-discharge check per group.
 - Slow-balance attempt ended: current never reappeared (0 A at 16.7 V CV); BMS does not release. Honza will ask Petr.
+
+### 2026-12-11 Battery pack opened
+- Honza removed the wrap and sent photos. Label found under the wrap: Bech Akku Power baterie s.r.o., "14,4V / 14,5Ah
+  Li-Ion", KW 8/2022. Cells Samsung INR18650-29E, 20 cells, strip pattern on both weld faces = 4S5P. Internal BMS
+  under a foam pad; sense wires B1 (green), B2 (under tape), B3 (white) go only to the BMS, no external balance lead.
+- Wiring schematic, facts and the measurement/fix plan: [hardware/battery-pack.md](hardware/battery-pack.md).
+- Working hypothesis unchanged from 2026-12-08: one group hits the BMS overvoltage limit at ~15.7 V pack (~0.4 V
+  imbalance) or a broken sense wire. Next: the four group voltages on the strips.

@@ -9,9 +9,18 @@ This is the single list of what is still unknown. The questions are grouped by t
 
 ## Bench (when the robot is first switched on)
 
-- Battery: pack voltage was 13.6 V on 2026-11-23 (see [hardware/electrical.md](hardware/electrical.md)). Still open: real capacity after charging, and BMS behaviour under load. Cell voltages are not accessible.
+- Battery: real capacity after the charge-stop fault is fixed (see the Battery pack section).
 - Charge path: adapter → manual switch → Arduino relay → battery, with no charge controller. The BMS is expected to limit current and voltage. Verify on the first full charge: measure the charge current, the voltage at which the charge stops, and how the BMS behaves at full. Also find out what the blue and red LEDs on the power module mean.
 - What the "DC Amper converter 300 W" in the charging path is. The schema text could not be found by search; check the drawio.
+
+## Battery pack (active, pack opened 2026-12-11)
+
+See [hardware/battery-pack.md](hardware/battery-pack.md#diagnosis-now-that-the-pack-is-open).
+- Voltages of the four series groups (B0–B1, B1–B2, B2–B3, B3–B4) at rest, measured on the nickel strips. This decides the diagnosis.
+- The same four voltages at the BMS sense wires (a difference = broken sense wire or weld).
+- BMS model and limits (photo of the board under the black foam), and whether it balances.
+- Purpose of the thin yellow wire.
+- Confirm polarity: red lead on the row 4 strip = pack +, black = BMS P−.
 
 ## Repositories
 

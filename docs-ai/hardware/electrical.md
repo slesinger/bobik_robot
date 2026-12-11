@@ -29,7 +29,7 @@ Notation: no tag means documented and confirmed. **(planned)** means designed bu
 
 | Item | Details |
 |---|---|
-| Battery | Li-ion 4S, 14.4 V nominal (13–16.8 V), 15 Ah (~216 Wh), integrated BMS, made by a Czech company. Stored disconnected at ~70% charge. The schema says "4S?P, 14Ah" |
+| Battery | Bech Akku Power, Li-ion **4S5P**, 20 × Samsung INR18650-29E, 14.4 V / 14.5 Ah (~206 Wh), 16.8 V full, internal BMS, built 2022 (KW 8). Details and wiring: [battery-pack.md](battery-pack.md) |
 | Charging | ~18 V laptop adapter (~70 W) into the barrel jack on the side, then the on-board charge circuit ("The Thing"). The schema also has a "DC Amper converter 300 W" in the charging path [?] |
 | Emergency switch | between the battery and the main bus, cuts everything |
 | Motor relay | switches the motor bus. It is software-controllable: `bobik_robot` has a `motor_relay` service stub |
